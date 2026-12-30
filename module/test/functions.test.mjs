@@ -10,16 +10,17 @@ const gives = (what) => Object.entries(FUNCTIONS).filter(([, f]) => f.gives === 
 
 test("each token holds its function's permissions and nothing else", async () => {
   for (const [name, { permissions }] of gives("token")) {
-    const w = world({ permissions: { ...all, issues: "write" } });
+    const w = world({ permissions: { ...all, organization_self_hosted_runners: "write", issues: "write" } });
     const made = await run({}, env(name), w.options);
     assert.deepEqual(made.permissions, { metadata: "read", ...permissions });
     assert.deepEqual(w.tokens.get(made.token).permissions, made.permissions);
   }
 });
 
-test("only change_settings gives a token that can write", () => {
+test("only change_settings gives a token that can write, but for one that only has runners", () => {
+  assert.deepEqual(FUNCTIONS.manage_runners.permissions, { organization_self_hosted_runners: "write" });
   for (const [name, { permissions }] of gives("token")) {
-    if (name !== "change_settings") assert.ok(Object.values(permissions).every((level) => level === "read"), name);
+    if (!["change_settings", "manage_runners"].includes(name)) assert.ok(Object.values(permissions).every((level) => level === "read"), name);
   }
 });
 

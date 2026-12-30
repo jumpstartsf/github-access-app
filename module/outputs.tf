@@ -32,3 +32,10 @@ output "setup_url" {
   description = "Where an owner of the organization creates and installs the app. null without a setup page, and once there is an app."
   value       = one([for u in aws_lambda_function_url.setup : u.function_url])
 }
+
+output "machines" {
+  description = "For each machine, the settings it signs in with (clients/machine.py). None of it is secret."
+  value = { for name, a in aws_rolesanywhere_trust_anchor.machine : name => join(",", [
+    local.region, a.arn, aws_rolesanywhere_profile.machine[0].arn, aws_iam_role.machine[0].arn, aws_lambda_function.this["manage_runners"].function_name,
+  ]) }
+}

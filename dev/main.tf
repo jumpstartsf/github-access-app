@@ -25,6 +25,11 @@ provider "aws" {
 
 data "aws_caller_identity" "current" {}
 
+variable "test_machine" {
+  description = "The certificate of the machine that the tests sign in as, from test-machine.sh."
+  type        = string
+}
+
 locals {
   # Jumpstart-sf Dev's App ID, from its settings page. It isn't a secret.
   app_id = 6462297
@@ -36,6 +41,7 @@ module "access" {
   name   = "aws-dev-github-access"
   github = { org = "jumpstartsf", app_id = local.app_id }
   functions = {
+    manage_runners     = { machines = { test = var.test_machine } }
     read_settings      = { callers = ["aws-dev-github-access-test-plan-role"] }
     change_settings    = { callers = ["aws-dev-github-access-test-apply-role"] }
     open_pull_request  = { callers = ["aws-dev-github-access-test-changes-role"] }
@@ -44,6 +50,15 @@ module "access" {
   }
   only_repositories    = ["github-access-app-test"]
   permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/aws-org-workload-boundary-policy"
+}
+
+# Where the tests find the machine's settings. Its key is next to it, in test-machine,
+# which test-machine.sh saves. AWS allows no parameter name that starts with aws.
+resource "aws_ssm_parameter" "test_machine_settings" {
+  name        = "/github-access/aws-dev-github-access/test-machine-settings"
+  description = "What the tests' machine passes to clients/machine.py."
+  type        = "String"
+  value       = module.access.machines["test"]
 }
 
 output "functions" {

@@ -2,7 +2,7 @@
 // and the test team, and puts back what it changes.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { aws, github, invoke, OFF_LIMITS, ORG, REPO, TEAM } from "./lib.mjs";
+import { aws, github, invoke, machineToken, OFF_LIMITS, ORG, REPO, TEAM } from "./lib.mjs";
 
 const REFUSED = [403, 404];
 let read, change;
@@ -78,6 +78,20 @@ test("a caller can't sign with the key itself", async () => {
     const r = await aws(role, "kms", "sign", "--region", process.env.AWS_REGION, "--key-id", "alias/aws-dev-github-access-1-kms", "--message", "eA==", "--signing-algorithm", "RSASSA_PKCS1_V1_5_SHA_256");
     assert.ok(!r.ok && /AccessDenied/.test(r.out), r.out);
   }
+});
+
+test("a machine outside AWS gets a token that has runners, and nothing else", async () => {
+  const token = await machineToken();
+  try {
+    assert.equal((await github(token, "GET", `/orgs/${ORG}/actions/runners?per_page=1`)).status, 200);
+    assert.equal((await github(token, "GET", `/orgs/${ORG}/actions/runner-groups?per_page=1`)).status, 200);
+    for (const path of [`/orgs/${ORG}/actions/secrets`, `/repos/${ORG}/${REPO}/rulesets`, `/repos/${ORG}/${REPO}/contents/`, `/repos/${ORG}/${REPO}/actions/variables`]) {
+      assert.ok(REFUSED.includes((await github(token, "GET", path)).status), `it can read ${path}`);
+    }
+  } finally {
+    await github(token, "DELETE", "/installation/token");
+  }
+  for (const role of ["plan", "apply", "changes", "release", "machine"]) assert.ok((await invoke(role, "manage-runners")).denied, `${role} can ask for one too`);
 });
 
 test("a caller can't ask for more", async () => {

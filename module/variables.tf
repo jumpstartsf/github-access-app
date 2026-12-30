@@ -35,6 +35,9 @@ variable "functions" {
                made for them, <name>-partner-role. Only open_pull_request takes them,
                because it gives no token and can't merge. Give merge_pull_request the
                same partners to also let them merge what they opened there.
+      machines Machines outside AWS, by name, each with the certificate it printed when
+               clients/machine.py made its key. They sign in with it (IAM Roles Anywhere) and
+               share a role made for them, <name>-machine-role. Only manage_runners takes them.
   EOT
   type = map(object({
     callers = optional(list(string), [])
@@ -43,12 +46,13 @@ variable "functions" {
       role_arn    = string
       external_id = string
     })), [])
+    machines = optional(map(string), {})
   }))
   default = {}
 
   validation {
-    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "open_pull_request", "merge_pull_request", "tag_release"], f)])
-    error_message = "functions takes read_settings, change_settings, open_pull_request, merge_pull_request and tag_release."
+    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "manage_runners", "open_pull_request", "merge_pull_request", "tag_release"], f)])
+    error_message = "functions takes read_settings, change_settings, manage_runners, open_pull_request, merge_pull_request and tag_release."
   }
 
   validation {
@@ -74,6 +78,16 @@ variable "functions" {
       can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", p.role_arn)) && can(regex("^[A-Za-z0-9+=,.@:/-]{16,1000}$", p.external_id))
     ]]))
     error_message = "Each partner needs role_arn, the ARN of one IAM role, and an external_id of 16 or more letters, digits and +=,.@:/-."
+  }
+
+  validation {
+    condition     = alltrue([for f, v in var.functions : f == "manage_runners" || length(v.machines) == 0])
+    error_message = "Only manage_runners takes machines."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for f in values(var.functions) : [for name, c in f.machines : can(regex("^[a-z][a-z0-9-]{0,19}$", name)) && length(c) >= 200 && length(c) <= 4000 && can(regex("^MII[A-Za-z0-9+/]+={0,2}$", c))]]))
+    error_message = "Each machine needs a name of up to 20 lowercase letters, digits and dashes, and the one line that clients/machine.py printed for it."
   }
 }
 

@@ -36,6 +36,7 @@ export function world({ permissions = {}, installed = true, suspended = false, s
       return answer(201, { token, expires_at: "2026-12-30T06:00:00Z", permissions: made.permissions });
     }
     if (!app && method === "GET" && path.startsWith("/installation/repositories")) return answer(200, { total_count: 1 });
+    if (!app && method === "GET" && path.startsWith("/orgs/acme/actions/runners?")) return w.tokens.get(bearer).permissions.organization_self_hosted_runners ? answer(200, { total_count: 0, runners: [] }) : answer(403, { message: "Resource not accessible by integration" });
     if (!app && method === "DELETE" && path === "/installation/token") { w.tokens.delete(bearer); return answer(204); }
     if (!app && repo && path.startsWith(`/repos/acme/${repo.name}`) && w.tokens.get(bearer).repositories?.includes(repo.name)) return answer(...repo.answer(method, path.slice(`/repos/acme/${repo.name}`.length), body && JSON.parse(body), w.tokens.get(bearer).permissions));
     return answer(404, { message: `No ${method} ${path} here` });

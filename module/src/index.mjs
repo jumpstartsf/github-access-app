@@ -39,7 +39,7 @@ export async function run(event, env, { kms, readParameter, wait = pause, log = 
     for (let i = 1; ; i++) {
       try {
         const made = await token();
-        await request(made.token, "GET", "/installation/repositories?per_page=1", undefined, { wait, ...options });
+        await request(made.token, "GET", c.spec.check?.(c.org) ?? "/installation/repositories?per_page=1", undefined, { wait, ...options });
         await revoke(made.token, { wait, ...options });
         note({ check: "ok" });
         return { ok: true };

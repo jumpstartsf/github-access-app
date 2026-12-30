@@ -31,7 +31,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: shellcheck setup/*.sh
+      - run: shellcheck setup/*.sh dev/*.sh
+      - run: python3 clients/test_machine.py
       - run: for f in e2e/*.mjs; do node --check "$f"; done
 
   secrets:

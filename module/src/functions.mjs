@@ -22,6 +22,8 @@ export const FUNCTIONS = {
   read_settings: { gives: "token", permissions: settings("read") },
   // Terraform applies. The only one with admin.
   change_settings: { gives: "token", permissions: settings("write") },
+  // Machines that run the organization's jobs. It adds and removes runners, and nothing else.
+  manage_runners: { gives: "token", permissions: { organization_self_hosted_runners: "write" }, check: (org) => `/orgs/${org}/actions/runners?per_page=1` },
 
   // These do the work themselves, and give no token. permissions is the most one
   // request can use: each gets a token for one repo, with what it needs.

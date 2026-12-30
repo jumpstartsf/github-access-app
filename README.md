@@ -7,7 +7,7 @@ what the app can do, for an hour at most.
 It is part of [Jumpstart](https://sundeepbath.com), and works without it.
 
 > **Status:** being built. It covers Terraform plans and applies, pull requests and release
-> tags. CI runners and monitoring come next.
+> tags, and self-hosted runners. Monitoring comes next.
 
 ## Why
 
@@ -22,6 +22,7 @@ functions sit in front of it, one per job:
 | --- | --- | --- |
 | `read_settings` | A token that reads the organization's settings and repos | Terraform plans, drift checks |
 | `change_settings` | A token that changes them. The only one with admin | Terraform applies on `main` |
+| `manage_runners` | A token that adds and removes the organization's self-hosted runners | The machines that run them |
 | `open_pull_request` | No token. It opens the pull request, updates it or closes it | Bots that keep a repo up to date |
 | `merge_pull_request` | No token. It merges a pull request `open_pull_request` opened, once every check has passed | Repos that take updates without a person. Leave it out where a person should merge |
 | `tag_release` | No token. It tags the release and publishes it | The workflow that releases |
@@ -74,7 +75,8 @@ The fallback, or for when you don't want a public page:
    it. Organization: Administration, Members and Custom repository roles. Repository:
    Administration, Contents, Environments and Variables. All read and write, and Actions
    read only. `open_pull_request` and `merge_pull_request` also need Pull requests and Workflows, read and write, and
-   `tag_release` needs Pull requests, read only. It needs no webhook.
+   `tag_release` needs Pull requests, read only. `manage_runners` needs the organization's Self-hosted
+   runners, read and write. It needs no webhook.
 2. **Apply the module** with `setup_page = false`.
 3. **Load the key.** Make a private key in the app's settings, upload the `.pem` file to
    [AWS CloudShell](https://console.aws.amazon.com/cloudshell/home) in the same account and
@@ -102,6 +104,9 @@ open_pull_request = { partners = [{ role_arn = "arn:aws:iam::111122223333:role/u
 It gets a role of its own, `<name>-partner-role`, that can call this function and nothing else. It never
 gets a token or your key, and it can't merge. To let it merge what it opened, once every check has
 passed, give `merge_pull_request` the same `partners`. Take the line out and it's gone.
+
+`machines` are computers outside AWS, such as an office PC that runs GitHub Actions jobs. Only
+`manage_runners` takes them. See [A machine outside AWS](#a-machine-outside-aws).
 
 A job then gets a token with:
 
@@ -145,6 +150,36 @@ behind the default one, this brings it up to date first.
 
 When one won't do what you ask, the answer is `{ "refused": "why" }`. Check for it: to AWS the call
 worked, so that a refusal never sets off the alarm. A real failure is an error of the function.
+
+## A machine outside AWS
+
+A machine signs in to AWS with a certificate, through [IAM Roles
+Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html). It holds no AWS key and
+no GitHub key. All it can do is call `manage_runners`.
+
+1. **On the machine**, with Python 3 and OpenSSL, make its key. The key stays there. The command prints a
+   certificate, one line that isn't a secret:
+
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/jumpstartsf/github-access-app/v1.0.0/clients/machine.py
+   python3 machine.py new keys office-pc
+   ```
+
+2. **List the certificate**, and apply:
+
+   ```hcl
+   manage_runners = { machines = { office-pc = "MIIB..." } }
+   ```
+
+3. **Get a token** whenever it needs one, with its line in the module's `machines` output:
+
+   ```bash
+   python3 machine.py token keys "<the line>"
+   ```
+
+A certificate lasts ten years. Take a machine off the list and its access is gone, though a token it already
+has works until it runs out, within the hour. If one is lost or stolen, do that and
+[remove its runners](https://docs.github.com/actions/how-tos/manage-runners/self-hosted-runners/remove-runners).
 
 ## What the last three refuse
 

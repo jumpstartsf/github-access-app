@@ -7,6 +7,8 @@ mock_provider "aws" {
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::111122223333:role/mock" } }
   mock_resource "aws_kms_external_key" { defaults = { arn = "arn:aws:kms:us-west-2:111122223333:key/mock" } }
   mock_resource "aws_lambda_alias" { defaults = { arn = "arn:aws:lambda:us-west-2:111122223333:function:mock:live" } }
+  mock_resource "aws_rolesanywhere_trust_anchor" { defaults = { arn = "arn:aws:rolesanywhere:us-west-2:111122223333:trust-anchor/mock" } }
+  mock_resource "aws_rolesanywhere_profile" { defaults = { arn = "arn:aws:rolesanywhere:us-west-2:111122223333:profile/mock" } }
   mock_resource "aws_cloudwatch_event_rule" { defaults = { arn = "arn:aws:events:us-west-2:111122223333:rule/mock" } }
   mock_resource "aws_cloudwatch_log_group" { defaults = { arn = "arn:aws:logs:us-west-2:111122223333:log-group:mock" } }
   mock_resource "aws_lambda_invocation" { defaults = { result = "{\"ok\":true,\"waiting\":\"key\"}" } }
@@ -252,4 +254,48 @@ run "no_setup_page_without_functions" {
     condition     = output.setup_url == null
     error_message = "The page needs a function to check the app with."
   }
+}
+
+run "a_machine_signs_in_with_its_own_certificate" {
+  variables {
+    functions = {
+      read_settings  = { callers = ["plan-role"] }
+      manage_runners = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } }
+    }
+  }
+  assert {
+    condition     = length(aws_rolesanywhere_trust_anchor.machine) == 1 && can(regex("^-----BEGIN CERTIFICATE-----\nMII[^\n]{61}\n(?s:.)*=\n-----END CERTIFICATE-----\n$", aws_rolesanywhere_trust_anchor.machine["desktop"].source[0].source_data[0].x509_certificate_data))
+    error_message = "AWS trusts the certificate, written the way it takes one."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.machine[0].assume_role_policy).Statement[0].Condition.ArnEquals["aws:SourceArn"] == ["arn:aws:rolesanywhere:us-west-2:111122223333:trust-anchor/mock"]
+    error_message = "Only the machines on the list get the role, and no other certificate in this account."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.machine[0].policy).Statement == [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_alias.live["manage_runners"].arn }]
+    error_message = "The role calls one function and does nothing else."
+  }
+  assert {
+    condition     = length(split(",", output.machines["desktop"])) == 5
+    error_message = "The output is what clients/machine.py takes."
+  }
+}
+
+run "no_machines" {
+  assert {
+    condition     = length(aws_iam_role.machine) == 0 && length(aws_rolesanywhere_profile.machine) == 0 && output.machines == {}
+    error_message = "Without machines there is nothing for them."
+  }
+}
+
+run "machines_only_manage_runners" {
+  command = plan
+  variables { functions = { change_settings = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } } } }
+  expect_failures = [var.functions]
+}
+
+run "a_machine_without_a_certificate" {
+  command = plan
+  variables { functions = { manage_runners = { machines = { desktop = "-----BEGIN PRIVATE KEY-----" } } } }
+  expect_failures = [var.functions]
 }

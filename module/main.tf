@@ -19,6 +19,7 @@ locals {
   descriptions = {
     read_settings      = "Gives a token that reads the organization's settings and repos, for Terraform plans."
     change_settings    = "Gives a token that changes the organization's settings and repos, for Terraform applies."
+    manage_runners     = "Gives a token that adds and removes the organization's self-hosted runners, for the machines that run them."
     open_pull_request  = "Opens a pull request on a jumpstart/ branch, updates it, or closes it. Gives no token, and can't merge."
     merge_pull_request = "Merges a pull request that open_pull_request opened, once every check has passed."
     tag_release        = "Tags and publishes a release of a commit on main, or of an approved hotfix. Gives no token."
@@ -32,6 +33,7 @@ locals {
   # merge_pull_request's partners are the same ones (variables.tf).
   partners          = try(var.functions["open_pull_request"].partners, [])
   partner_functions = [for f, v in var.functions : f if length(v.partners) > 0]
+  machines          = try(var.functions["manage_runners"].machines, {})
 
   # The setup page saves the app's ID in this parameter. Terraform only looks.
   # AWS keeps names that start with aws for itself, and var.name often does.
@@ -310,6 +312,68 @@ resource "aws_iam_role_policy" "partner" {
       Resource = [for f in local.partner_functions : aws_lambda_alias.live[f].arn]
     }]
   })
+}
+
+# ---- Machines outside AWS ------------------------------------------------------
+# Each has a certificate authority of its own, whose key it threw away after signing
+# itself with it once. So AWS trusts that one machine, and nothing on it opens anything
+# else. Taking a machine off the list ends its access.
+
+resource "aws_rolesanywhere_trust_anchor" "machine" {
+  for_each = local.machines
+  name     = "${var.name}-${each.key}-machine"
+  enabled  = true
+  tags     = var.tags
+  source {
+    source_type = "CERTIFICATE_BUNDLE"
+    source_data {
+      x509_certificate_data = join("\n", concat(["-----BEGIN CERTIFICATE-----"], regexall(".{1,64}", each.value), ["-----END CERTIFICATE-----", ""]))
+    }
+  }
+}
+
+resource "aws_iam_role" "machine" {
+  count                = length(local.machines) > 0 ? 1 : 0
+  name                 = "${var.name}-machine-role"
+  description          = "Machines that run GitHub Actions jobs get their runner token from the GitHub access app with it, and can do nothing else."
+  max_session_duration = 3600
+  permissions_boundary = var.permissions_boundary
+  tags                 = var.tags
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "rolesanywhere.amazonaws.com" }
+      Action    = ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"]
+      Condition = {
+        ArnEquals    = { "aws:SourceArn" = [for a in aws_rolesanywhere_trust_anchor.machine : a.arn] }
+        StringEquals = { "aws:SourceAccount" = local.account_id }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "machine" {
+  count = length(aws_iam_role.machine)
+  name  = "call"
+  role  = aws_iam_role.machine[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = aws_lambda_alias.live["manage_runners"].arn
+    }]
+  })
+}
+
+resource "aws_rolesanywhere_profile" "machine" {
+  count            = length(aws_iam_role.machine)
+  name             = "${var.name}-machines"
+  enabled          = true
+  role_arns        = [aws_iam_role.machine[0].arn]
+  duration_seconds = 900
+  tags             = var.tags
 }
 
 # ---- The hourly check ----------------------------------------------------------
