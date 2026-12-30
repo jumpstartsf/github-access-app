@@ -13,6 +13,7 @@ export async function work({ api }, { url, secret, replace }) {
   const changed = replace === true || now.url !== url || now.content_type !== "json";
   if (changed) await api("PATCH", "/app/hook/config", { url, secret, content_type: "json", insecure_ssl: "0" });
   // None at all, a while after a change, means the webhook is off in the app's settings.
-  const [last] = await api("GET", "/app/hook/deliveries?per_page=1");
-  return { url, changed, last_delivery: last?.delivered_at ?? null };
+  const [[last], { slug }] = await Promise.all([api("GET", "/app/hook/deliveries?per_page=1"), api("GET", "/app")]);
+  // The app's name is what GitHub calls whoever made a change through it.
+  return { url, changed, last_delivery: last?.delivered_at ?? null, app: slug };
 }

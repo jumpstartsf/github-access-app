@@ -143,10 +143,10 @@ const HOOK = { url: "https://abcdefghij0123456789.lambda-url.us-west-2.on.aws/",
 
 test("points the app's webhook at a function, once, and never says its secret", async () => {
   const w = world(), set = (more) => run({ ...HOOK, ...more }, env("set_webhook"), w.options);
-  assert.deepEqual(await set(), { url: HOOK.url, changed: true, last_delivery: null });
+  assert.deepEqual(await set(), { url: HOOK.url, changed: true, last_delivery: null, app: "acme-jumpstart" });
   assert.deepEqual(w.hook, { url: HOOK.url, secret: HOOK.secret, content_type: "json", insecure_ssl: "0" });
   w.deliveries = [{ delivered_at: "2026-12-30T12:00:00Z" }];
-  assert.deepEqual(await set({ secret: "t".repeat(40) }), { url: HOOK.url, changed: false, last_delivery: "2026-12-30T12:00:00Z" });
+  assert.deepEqual(await set({ secret: "t".repeat(40) }), { url: HOOK.url, changed: false, last_delivery: "2026-12-30T12:00:00Z", app: "acme-jumpstart" });
   assert.equal(w.hook.secret, HOOK.secret);
   await set({ secret: "t".repeat(40), replace: true });
   assert.equal(w.hook.secret, "t".repeat(40));

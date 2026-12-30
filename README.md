@@ -178,7 +178,8 @@ false when the run is over or has moved already.
 | `secret` | What GitHub signs each delivery with: 32 or more letters, digits, `-` and `_` |
 | `replace` | Optional: `true` sends the secret even when the URL is right already |
 
-The answer has `changed`, and `last_delivery`, the time of the newest delivery. GitHub lets an app change the
+The answer has `changed`, `last_delivery`, the time of the newest delivery, and `app`, the app's name in
+GitHub's addresses, which is how the SIEM knows a change that came through it. GitHub lets an app change the
 address of its webhook but not turn it on, so when that stays `null`, turn it on in the app's settings.
 
 When one won't do what you ask, the answer is `{ "refused": "why" }`. Check for it: to AWS the call

@@ -210,7 +210,7 @@ test("set-webhook points the app's webhook at one Lambda function, and nowhere e
   const secret = randomBytes(32).toString("hex"), at = (letter) => `https://${letter.repeat(40)}.lambda-url.us-west-2.on.aws/`;
   const ask = (more) => invoke("siem", "set-webhook", { url: at("a"), secret, ...more });
   const first = await ask({ url: at("b") });
-  assert.equal(first.body?.url, at("b"), first.error);
+  assert.deepEqual([first.body?.url, first.body?.app], [at("b"), "jumpstart-sf-dev"], first.error);
   assert.equal((await ask()).body?.changed, true);
   assert.equal((await ask()).body?.changed, false);
   assert.equal((await ask({ replace: true })).body?.changed, true);
