@@ -58,7 +58,8 @@ jobs:
         run: |
           set -euo pipefail
           terraform -chdir=dev/setup-page apply -no-color -auto-approve -lock-timeout=5m
-          url=$(terraform -chdir=dev/setup-page output -json setup_url | jq -r '. // empty')
+          # Terraform leaves out an output that is null, and then asking for it by name fails.
+          url=$(terraform -chdir=dev/setup-page output -json | jq -r '.setup_url.value // empty')
           if [ -n "$url" ]; then
             # A new URL and its permissions take AWS a moment.
             curl -fsS --retry 6 --retry-delay 5 --retry-all-errors -o page.html "$url"
