@@ -50,6 +50,25 @@ module "github_access" {
 }
 ```
 
+There are two ways to make the app and load its key.
+
+### With the setup page
+
+Two clicks, with no key file:
+
+1. **Apply the module** with `setup_page = true` and without `app_id`.
+2. **Open its `setup_url` output** as an owner of the organization. Click **Continue on GitHub**, then
+   **Create GitHub App**, then **Install**. The key goes from GitHub into KMS, and the page says when
+   everything works.
+3. **Apply again.** This removes the page. The app's ID is saved in the SSM parameter
+   `/<name>/app-id`, where the module finds it, and in its `app_id` output.
+
+The page's URL is public until that second apply, and `setup_page` is off unless you turn it on.
+[The setup page](docs/setup-page.md) says how it works, what keeps it safe, what to do when a setup stops
+halfway, and the fallback.
+
+### By hand
+
 1. **Create the app** in your organization's settings, with these permissions, and install
    it. Organization: Administration, Members and Custom repository roles. Repository:
    Administration, Contents, Environments and Variables. All read and write, and Actions
@@ -64,6 +83,8 @@ module "github_access" {
    curl -fsSLO https://raw.githubusercontent.com/jumpstartsf/github-access-app/v1.0.0/setup/import-key.sh
    bash import-key.sh alias/aws-mgmt-github-access-1-kms
    ```
+
+4. **Set `app_id`** to the App ID on the app's settings page, and apply again.
 
 `callers` are IAM roles you have. `jobs` are GitHub Actions jobs, by the subject they sign in to AWS
 with: the module makes one role for them, `<name>-<function>-job-role`, which can call that function
@@ -123,7 +144,8 @@ pushed branch can start its own workflows.
   `<name>-<function>-errors-alarm` goes off when someone uninstalls the app, deletes its key
   or takes a permission away. The function's log says what to do. Name an SNS topic in
   `alarm_actions` to be told.
-- **Replacing the key** needs no pause: add a name to `keys` (`["1", "2"]`), load the new key
+- **Replacing the key** needs no pause, but does need a key file, because GitHub makes a new key only in
+  the app's settings: add a name to `keys` (`["1", "2"]`), load the new key
   into the new alias, then remove the old name and delete the old key on GitHub.
 - **A lost key** is no loss: make another in the app's settings.
 

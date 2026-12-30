@@ -6,6 +6,7 @@
 | `setup/` | The script that loads the app's key into KMS |
 | `dev/` | Jumpstart's own dev copy |
 | `e2e/` | Tests of the dev copy, with the real GitHub and AWS |
+| `docs/` | [The setup page](docs/setup-page.md): how it works, and the fallback |
 
 ## Tests on your machine
 
@@ -32,6 +33,12 @@ GitHub and KMS are simulated in `module/test/world.mjs`. The signature is checke
    this repo holds no GitHub key.
 
 If a test fails, nothing is released until a later merge passes. The tests also run every night.
+
+The setup page (`setup.mjs`, `setup.tf`) needs a person's clicks, so the pipeline tests it only with a
+simulated GitHub and KMS. To try it for real, the dev deploy also runs a second copy,
+`aws-dev-github-access-new`, which starts with no app. Open the `setup_url` it prints, and install the
+app on `github-access-app-test` only. To start over, follow
+[A new app](docs/setup-page.md#later).
 
 ## Adding a function
 

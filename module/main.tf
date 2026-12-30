@@ -28,11 +28,26 @@ locals {
     for f, v in var.functions : [for role in v.callers : { function = f, role = role }]
   ]) : "${c.function}/${c.role}" => c }
   jobs = { for f, v in var.functions : f => v.jobs if length(v.jobs) > 0 }
+
+  # The setup page saves the app's ID in this parameter. Terraform only looks.
+  look_up_app       = var.github.app_id == null
+  app_parameter     = "/${var.name}/app-id"
+  app_parameter_arn = "arn:${local.partition}:ssm:${local.region}:${local.account_id}:parameter${local.app_parameter}"
+  saved_app_ids     = local.look_up_app ? zipmap(data.aws_ssm_parameters_by_path.app[0].names, nonsensitive(data.aws_ssm_parameters_by_path.app[0].values)) : {}
+  app_id            = local.look_up_app ? try(tonumber(local.saved_app_ids[local.app_parameter]), null) : var.github.app_id
+
+  # The page is there only while there is no app.
+  setup = var.setup_page && local.app_id == null ? { page = true } : {}
+}
+
+data "aws_ssm_parameters_by_path" "app" {
+  count = local.look_up_app ? 1 : 0
+  path  = "/${var.name}"
 }
 
 # ---- The key -------------------------------------------------------------------
-# Terraform makes the place for it. setup/import-key.sh loads the key, so it is
-# never in Terraform's state.
+# Terraform makes the place for it. The setup page or setup/import-key.sh loads the key,
+# so it is never in Terraform's state.
 
 resource "aws_kms_external_key" "this" {
   for_each                = toset(var.keys)
@@ -79,7 +94,7 @@ data "archive_file" "code" {
   output_file_mode = "0644"
 
   dynamic "source" {
-    for_each = fileset("${path.module}/src", "*.mjs")
+    for_each = setsubtract(fileset("${path.module}/src", "*.mjs"), ["setup.mjs"])
     content {
       filename = source.value
       content  = file("${path.module}/src/${source.value}")
@@ -110,7 +125,7 @@ resource "aws_iam_role_policy" "this" {
   role     = aws_iam_role.this[each.key].id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
@@ -127,7 +142,11 @@ resource "aws_iam_role_policy" "this" {
         Resource  = [for k in var.keys : aws_kms_external_key.this[k].arn]
         Condition = { StringEquals = { "kms:SigningAlgorithm" = "RSASSA_PKCS1_V1_5_SHA_256" } }
       },
-    ]
+      ], local.look_up_app ? [{
+        Effect   = "Allow"
+        Action   = "ssm:GetParameter"
+        Resource = local.app_parameter_arn
+    }] : [])
   })
 }
 
@@ -154,13 +173,15 @@ resource "aws_lambda_function" "this" {
   tags             = var.tags
 
   environment {
-    variables = {
+    variables = merge({
       FUNCTION     = each.key
       ORG          = var.github.org
-      APP_ID       = var.github.app_id == null ? "" : tostring(var.github.app_id)
+      APP_ID       = local.app_id == null ? "" : tostring(local.app_id)
       KEYS         = join(",", [for k in var.keys : aws_kms_external_key.this[k].arn])
       REPOSITORIES = join(",", var.only_repositories)
-    }
+      }, local.look_up_app ? {
+      APP_PARAMETER = local.app_parameter # read only while APP_ID is empty
+    } : {})
   }
 
   depends_on = [aws_iam_role_policy.this]
@@ -264,7 +285,7 @@ resource "aws_cloudwatch_event_rule" "check" {
 }
 
 resource "aws_cloudwatch_event_target" "check" {
-  for_each  = { for f, slug in local.slugs : f => slug if var.github.app_id != null }
+  for_each  = { for f, slug in local.slugs : f => slug if local.app_id != null }
   rule      = aws_cloudwatch_event_rule.check.name
   target_id = each.value
   arn       = aws_lambda_alias.live[each.key].arn

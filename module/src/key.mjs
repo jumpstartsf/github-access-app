@@ -1,4 +1,4 @@
-// The app's private key. It lives in KMS, which signs with it and gives it to
+// The app's private key, and its ID. The key lives in KMS, which signs with it and gives it to
 // nobody. KEYS lists the KMS keys, oldest first: the newest one that holds a key
 // signs, so a new one can be loaded while the old one still works.
 
@@ -30,4 +30,22 @@ export async function signer(keys, client) {
     if (await k.describe(id) === "Enabled") return (data) => k.sign(id, data);
   }
   throw new NotReadyError("key", "No app key has been loaded into KMS yet. Run setup/import-key.sh.");
+}
+
+/** The App ID the setup page saved, or nothing if there is no app yet. */
+export async function appId(parameter, read = readParameter) {
+  if (!parameter) return undefined;
+  const value = await read(parameter);
+  if (value !== undefined && !/^\d+$/.test(value)) throw new Error(`${parameter} has to be the app's ID, a number`);
+  return value;
+}
+
+async function readParameter(Name) {
+  const { GetParameterCommand, SSMClient } = await import("@aws-sdk/client-ssm"); // part of the Lambda runtime
+  try {
+    return (await new SSMClient({}).send(new GetParameterCommand({ Name }))).Parameter.Value;
+  } catch (e) {
+    if (e.name === "ParameterNotFound") return undefined;
+    throw e;
+  }
 }
