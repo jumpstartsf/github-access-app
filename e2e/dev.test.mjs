@@ -1,6 +1,7 @@
 // The dev copy against the real GitHub and AWS. It changes only the two test repos
 // and the test team, and puts back what it changes.
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { after, before, test } from "node:test";
 import { aws, github, invoke, machineToken, OFF_LIMITS, ORG, REPO, TEAM } from "./lib.mjs";
 
@@ -72,11 +73,12 @@ test("AWS refuses a function to anyone but its own caller", async () => {
   assert.ok((await invoke("release", "open-pull-request")).denied);
   assert.ok((await invoke("release", "merge-pull-request")).denied);
   for (const name of ["read-settings", "change-settings", "open-pull-request", "merge-pull-request", "tag-release"]) assert.ok((await invoke("monitor", name)).denied, name);
-  for (const name of ["read-activity", "move-waiting-jobs"]) assert.ok((await invoke("plan", name)).denied, name);
+  for (const name of ["read-activity", "move-waiting-jobs", "read-security", "set-webhook"]) assert.ok((await invoke("plan", name)).denied, name);
+  for (const name of ["read-settings", "read-activity", "open-pull-request"]) assert.ok((await invoke("siem", name)).denied, name);
 });
 
 test("a caller can't sign with the key itself", async () => {
-  for (const role of ["plan", "apply", "changes", "release", "monitor"]) {
+  for (const role of ["plan", "apply", "changes", "release", "monitor", "siem"]) {
     const r = await aws(role, "kms", "sign", "--region", process.env.AWS_REGION, "--key-id", "alias/aws-dev-github-access-1-kms", "--message", "eA==", "--signing-algorithm", "RSASSA_PKCS1_V1_5_SHA_256");
     assert.ok(!r.ok && /AccessDenied/.test(r.out), r.out);
   }
@@ -93,7 +95,7 @@ test("a machine outside AWS gets a token that has runners, and nothing else", as
   } finally {
     await github(token, "DELETE", "/installation/token");
   }
-  for (const role of ["plan", "apply", "changes", "release", "machine", "monitor"]) assert.ok((await invoke(role, "manage-runners")).denied, `${role} can ask for one too`);
+  for (const role of ["plan", "apply", "changes", "release", "machine", "monitor", "siem"]) assert.ok((await invoke(role, "manage-runners")).denied, `${role} can ask for one too`);
 });
 
 test("a caller can't ask for more", async () => {
@@ -187,6 +189,33 @@ test("read-activity sees what a service that watches needs, and changes nothing"
   } finally {
     await github(token, "DELETE", "/installation/token");
   }
+});
+
+test("read-security sees owners, apps and rules, and no code", async () => {
+  const { token } = (await invoke("siem", "read-security")).body;
+  try {
+    for (const path of [`/orgs/${ORG}/members?role=admin`, `/orgs/${ORG}/outside_collaborators`, `/orgs/${ORG}/installations`, `/orgs/${ORG}/repos?type=all`, `${repo}/rulesets`]) {
+      assert.equal((await github(token, "GET", path)).status, 200, path);
+    }
+    for (const [method, path, body] of [["GET", `${repo}/contents/README.md`], ["PATCH", repo, { has_wiki: false }], ["DELETE", `/orgs/${ORG}/teams/${TEAM}${repo}`]]) {
+      assert.ok(REFUSED.includes((await github(token, method, path, body)).status), `${method} ${path} went through`);
+    }
+  } finally {
+    await github(token, "DELETE", "/installation/token");
+  }
+});
+
+// The dev app's webhook is off, so nothing goes to these addresses, which nobody has.
+test("set-webhook points the app's webhook at one Lambda function, and nowhere else", async () => {
+  const secret = randomBytes(32).toString("hex"), at = (letter) => `https://${letter.repeat(40)}.lambda-url.us-west-2.on.aws/`;
+  const ask = (more) => invoke("siem", "set-webhook", { url: at("a"), secret, ...more });
+  const first = await ask({ url: at("b") });
+  assert.equal(first.body?.url, at("b"), first.error);
+  assert.equal((await ask()).body?.changed, true);
+  assert.equal((await ask()).body?.changed, false);
+  assert.equal((await ask({ replace: true })).body?.changed, true);
+  assert.match((await ask({ url: "https://example.com/" })).refused, /the URL of a Lambda function/);
+  assert.ok(!JSON.stringify(await ask()).includes(secret));
 });
 
 // The test repo's waiting.yml asks for a machine that doesn't exist, until its second attempt.
