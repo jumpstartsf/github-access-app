@@ -100,7 +100,7 @@ test("open-pull-request opens one, updates it, closes it, and leaves a person's 
     assert.equal((await github(change, "PUT", access, { permission: "pull" })).status, 204); // a team without access can't be asked
     const first = await send("one\n", { labels: ["access-request"], review_teams: [TEAM] });
     assert.ok(first.body?.opened, first.error);
-    assert.equal(first.body.asked, true, "the team wasn't asked for a review");
+    assert.equal(first.body.asked, true, first.body.why_not_asked);
     const second = await send(`${new Date().toISOString()}\n`);
     assert.deepEqual([second.body?.number, second.body?.opened], [first.body.number, false], second.error);
     assert.equal(await main(), commit, "main moved");

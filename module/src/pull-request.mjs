@@ -21,8 +21,8 @@ export const read = (event) => take(event, event?.close !== undefined ? { reposi
   repository: kinds.repository, branch, commit: kinds.commit, files, title: kinds.title, body: kinds.body, "labels?": labels, "review_teams?": teams, "replaces?": kinds.number,
 });
 
-/** A token changes workflow files only when this pull request does. */
-export const permissions = ({ files = [] }) => ({ contents: "write", pull_requests: "write", ...(files.some((f) => WORKFLOW.test(f.path)) ? { workflows: "write" } : {}) });
+/** A token changes workflow files only when this pull request does, and sees the teams only to ask one. */
+export const permissions = ({ files = [], review_teams = [] }) => ({ contents: "write", pull_requests: "write", ...(review_teams.length ? { members: "read" } : {}), ...(files.some((f) => WORKFLOW.test(f.path)) ? { workflows: "write" } : {}) });
 
 /** A workflow without the releases of Jumpstart's workflows that it names. */
 const unpinned = (text) => text.replace(/((?:uses:\s*["']?jumpstartsf\/reusable-workflows\/\.github\/workflows\/[\w.-]+\.ya?ml@)|(?:repository:\s*jumpstartsf\/reusable-workflows\s+ref:\s*))v\d+(?:\.\d+\.\d+)?(?![\w.-])/g, "$1");
@@ -83,12 +83,12 @@ export async function work(use, input) {
   if (input.labels?.length) await api("POST", `/issues/${pull.number}/labels`, { labels: input.labels });
 
   // Asking for a review helps, and no pull request is worth less without it: a team may have no access to the repo.
-  const asked = open || !input.review_teams?.length ? undefined
-    : await api("POST", `/pulls/${pull.number}/requested_reviewers`, { team_reviewers: input.review_teams }).then(() => true, () => false);
+  const asked = open || !input.review_teams?.length ? {}
+    : await api("POST", `/pulls/${pull.number}/requested_reviewers`, { team_reviewers: input.review_teams }).then(() => ({ asked: true }), (e) => ({ asked: false, why_not_asked: e.message }));
 
   if (input.replaces && input.replaces !== pull.number) {
     const old = await api("GET", `/pulls/${input.replaces}`);
     if (old.state === "open" && old.user?.login === bot) await shut(use, old, `#${pull.number} has everything this one does, so this isn't needed.`);
   }
-  return { number: pull.number, url: pull.html_url, commit: sha, opened: !open, ...(asked === undefined ? {} : { asked }) };
+  return { number: pull.number, url: pull.html_url, commit: sha, opened: !open, ...asked };
 }

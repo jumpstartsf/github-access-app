@@ -66,6 +66,7 @@ export function repo(name = "infra") {
     if ((m = /^\/pulls\/(\d+)$/.exec(at)) && method === "PATCH") return [200, Object.assign(r.pulls[m[1] - 1], body)];
     if (at === "/labels" || /^\/issues\/\d+\/(comments|labels)$/.test(at)) return [201, {}];
     if ((m = /^\/pulls\/(\d+)\/requested_reviewers$/.exec(at))) {
+      if (may.members !== "read") return no(422, "Could not resolve to a node with the global id"); // GitHub hides the teams
       if (body.team_reviewers.some((t) => !r.teams.includes(t))) return no(422, "Reviews may only be requested from collaborators");
       r.pulls[m[1] - 1].asked = body.team_reviewers;
       return [201, {}];
