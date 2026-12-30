@@ -53,6 +53,14 @@ test("leaves a branch someone pushed to, and someone else's pull request", async
   spent();
 });
 
+test("opens a new one when the old one's branch was deleted", async () => {
+  await open();
+  r.refs.delete("heads/jumpstart/updates");
+  const again = await open();
+  assert.deepEqual([again.number, again.opened, r.pulls[0].state, r.pulls[1].state], [2, true, "closed", "open"]);
+  spent();
+});
+
 test("closes one of its own, says why, and does it once", async () => {
   await open();
   const close = (number, more) => call("open_pull_request", { repository: "infra", close: number, body: "Not needed any more.", ...more });
