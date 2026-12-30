@@ -26,7 +26,7 @@ export async function run(event, env, { kms, readParameter, wait = pause, log = 
   const token = async (permissions = c.spec.permissions, repositories = c.repositories) => {
     // The setup page saves the ID there. The next apply puts it in APP_ID.
     const id = c.appId || await appId(c.appParameter, readParameter);
-    if (!id) throw new NotReadyError("app", "This has no GitHub app yet: set github.app_id, or turn on setup_page.");
+    if (!id) throw new NotReadyError("app", "This has no GitHub app yet: open the setup page, or set github.app_id.");
     return installationToken({
       org: c.org, appId: id, sign: await signer(c.keys, kms), permissions, repositories, wait, ...options,
     });

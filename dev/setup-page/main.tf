@@ -30,7 +30,6 @@ module "access" {
 
   name                 = "aws-dev-github-access-new"
   github               = { org = "jumpstartsf" }
-  setup_page           = true
   functions            = { read_settings = {} }
   only_repositories    = ["github-access-app-test"]
   permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/aws-org-workload-boundary-policy"

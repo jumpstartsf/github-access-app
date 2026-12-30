@@ -127,27 +127,26 @@ run "jobs_with_a_wildcard" {
   expect_failures = [var.functions]
 }
 
-run "no_setup_page_unless_asked" {
-  variables { github = { org = "acme" } }
+run "no_setup_page_when_turned_off" {
+  variables {
+    github     = { org = "acme" }
+    setup_page = false
+  }
   assert {
     condition     = length(aws_lambda_function_url.setup) == 0 && output.setup_url == null && output.app_id == null
-    error_message = "Without setup_page there is no public URL."
+    error_message = "With setup_page off there is no public URL."
   }
 }
 
 run "no_setup_page_with_an_app" {
-  variables { setup_page = true }
   assert {
-    condition     = length(aws_lambda_function_url.setup) == 0 && length(data.aws_ssm_parameters_by_path.app) == 0 && output.app_id == 123
+    condition     = length(aws_lambda_function_url.setup) == 0 && length(aws_cloudwatch_log_group.setup) == 0 && length(data.aws_ssm_parameters_by_path.app) == 0 && output.app_id == 123
     error_message = "An app that is set by hand never gets a public URL."
   }
 }
 
-run "setup_page" {
-  variables {
-    github     = { org = "acme" }
-    setup_page = true
-  }
+run "setup_page_by_default" {
+  variables { github = { org = "acme" } }
   assert {
     condition     = output.setup_url == "https://abc.lambda-url.us-west-2.on.aws/" && aws_lambda_function.setup["page"].environment[0].variables.APP_PARAMETER == "/aws-mgmt-github-access/app-id"
     error_message = "The page is there while there is no app."
@@ -165,10 +164,7 @@ run "setup_page" {
 }
 
 run "the_apply_after_setup" {
-  variables {
-    github     = { org = "acme" }
-    setup_page = true
-  }
+  variables { github = { org = "acme" } }
   override_data {
     target = data.aws_ssm_parameters_by_path.app
     values = { names = ["/aws-mgmt-github-access/app-id"], values = ["4242"] }
@@ -183,12 +179,13 @@ run "the_apply_after_setup" {
   }
 }
 
-run "setup_page_without_functions" {
-  command = plan
+run "no_setup_page_without_functions" {
   variables {
-    github     = { org = "acme" }
-    functions  = {}
-    setup_page = true
+    github    = { org = "acme" }
+    functions = {}
   }
-  expect_failures = [var.setup_page]
+  assert {
+    condition     = output.setup_url == null
+    error_message = "The page needs a function to check the app with."
+  }
 }

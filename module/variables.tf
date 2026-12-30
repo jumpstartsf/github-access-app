@@ -94,13 +94,9 @@ variable "setup_page" {
   description = <<-EOT
     Adds a page that creates the GitHub app and loads its key, for an owner of the organization
     to open once: the setup_url output. The page is public, and only there while github.app_id
-    is unset and it hasn't made an app yet. The next apply removes it.
+    is unset and it hasn't made an app yet. The next apply removes it. Set this to false to make
+    the app by hand, without a public page.
   EOT
   type        = bool
-  default     = false
-
-  validation {
-    condition     = !var.setup_page || length(var.functions) > 0
-    error_message = "setup_page needs at least one function, to check the app with."
-  }
+  default     = true
 }

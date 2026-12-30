@@ -1,6 +1,6 @@
 # The setup page: a client creates and installs their GitHub app with two clicks, and its
-# key goes from GitHub into the KMS key above. Only there while setup_page is on and there
-# is no app: the apply after the setup removes it.
+# key goes from GitHub into the KMS key above. Only there while there is no app: the apply
+# after the setup removes it. setup_page = false leaves it out.
 #
 # Its URL is public, because the client's browser and GitHub's redirect have to reach it.
 # What limits it: KMS takes one key and never another, the page takes only an app that
@@ -79,9 +79,9 @@ locals {
   setup_check = try(aws_lambda_alias.live[contains(keys(var.functions), "read_settings") ? "read_settings" : keys(var.functions)[0]].arn, null)
 }
 
-# Stays while setup_page is on: it says when the app was set up.
+# Stays after the page is gone: it says when the app was set up.
 resource "aws_cloudwatch_log_group" "setup" {
-  for_each          = toset(var.setup_page ? ["page"] : [])
+  for_each          = toset(var.setup_page && var.github.app_id == null ? ["page"] : [])
   name              = "/aws/lambda/${local.setup_name}-fn"
   retention_in_days = var.log_days
   tags              = var.tags

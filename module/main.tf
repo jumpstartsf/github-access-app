@@ -36,8 +36,8 @@ locals {
   saved_app_ids     = local.look_up_app ? zipmap(data.aws_ssm_parameters_by_path.app[0].names, nonsensitive(data.aws_ssm_parameters_by_path.app[0].values)) : {}
   app_id            = local.look_up_app ? try(tonumber(local.saved_app_ids[local.app_parameter]), null) : var.github.app_id
 
-  # The page is there only while there is no app.
-  setup = var.setup_page && local.app_id == null ? { page = true } : {}
+  # The page is there only while there is no app. It checks the app with a function.
+  setup = var.setup_page && local.app_id == null && length(var.functions) > 0 ? { page = true } : {}
 }
 
 data "aws_ssm_parameters_by_path" "app" {

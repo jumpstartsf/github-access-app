@@ -3,12 +3,13 @@
 An owner of your organization opens one link and clicks **Create GitHub App**, then **Install**. The
 app's private key goes from GitHub into your own AWS KMS. Nobody downloads it or sees it.
 
-You don't need the page: [everything it does can be done by hand](#fallback-set-up-by-hand). Nothing
-depends on it once the app is set up.
+The page is there by default until you have an app. `setup_page = false` leaves it out, and
+[everything it does can be done by hand](#fallback-set-up-by-hand). Nothing depends on it once the app
+is set up.
 
 ## Use it
 
-1. Apply the module with `setup_page = true` and without `github.app_id`.
+1. Apply the module without `github.app_id`.
 2. Sign in to GitHub as an owner of the organization, and open the module's `setup_url` output. Click
    **Continue on GitHub**, **Create GitHub App**, then **Install**. The page says when it all works.
 3. Apply again. This removes the page and its URL.
@@ -62,7 +63,8 @@ Coolify's page once lacked the first three, and an attacker could
 [put their own app in place of yours](https://github.com/coollabsio/coolify/security/advisories/GHSA-2hq9-8vx3-6vxv).
 [`setup.test.mjs`](../module/test/setup.test.mjs) tests each of them here.
 
-`setup_page` is off unless you turn it on. With `github.app_id` set, the page is never made.
+The page is never made when `github.app_id` is set, or when `setup_page` is `false`. So an update never
+adds one to a company whose app ID is set or saved.
 
 ## When a setup stops halfway
 
@@ -98,7 +100,7 @@ load the new key into the new alias.
   settings. The README's [Replacing the key](../README.md#when-something-goes-wrong) has the steps.
 - **A new app** can be made with the page. Until step 3 is done, what uses the old app doesn't work:
   1. Delete the saved ID: `aws ssm delete-parameter --name /aws-mgmt-github-access/app-id`
-  2. Add a name to `keys`, keep `setup_page = true`, and apply.
+  2. Add a name to `keys` and apply.
   3. Open `setup_url`, and apply again when it says **All set**.
   4. Delete the old app on GitHub, and remove its name from `keys`.
 - **If you remove the module**, delete that parameter yourself. Terraform doesn't manage it.

@@ -40,7 +40,7 @@ functions sit in front of it, one per job:
 module "github_access" {
   source = "git::https://github.com/jumpstartsf/github-access-app.git//module?ref=v1.0.0" # an exact release
 
-  github = { org = "acme", app_id = 123456 }
+  github = { org = "acme" }
   functions = {
     read_settings     = { callers = ["terraform-plan-role"] }
     change_settings   = { callers = ["terraform-apply-role"] }
@@ -50,31 +50,31 @@ module "github_access" {
 }
 ```
 
-There are two ways to make the app and load its key.
+Then make the app and load its key. It takes two clicks, and no key file.
 
 ### With the setup page
 
-Two clicks, with no key file:
-
-1. **Apply the module** with `setup_page = true` and without `app_id`.
+1. **Apply the module.**
 2. **Open its `setup_url` output** as an owner of the organization. Click **Continue on GitHub**, then
    **Create GitHub App**, then **Install**. The key goes from GitHub into KMS, and the page says when
    everything works.
 3. **Apply again.** This removes the page. The app's ID is saved in the SSM parameter
    `/<name>/app-id`, where the module finds it, and in its `app_id` output.
 
-The page's URL is public until that second apply, and `setup_page` is off unless you turn it on.
+The page's URL is public until that second apply. `setup_page = false` leaves the page out.
 [The setup page](docs/setup-page.md) says how it works, what keeps it safe, what to do when a setup stops
 halfway, and the fallback.
 
 ### By hand
+
+The fallback, or for when you don't want a public page:
 
 1. **Create the app** in your organization's settings, with these permissions, and install
    it. Organization: Administration, Members and Custom repository roles. Repository:
    Administration, Contents, Environments and Variables. All read and write, and Actions
    read only. `open_pull_request` also needs Pull requests and Workflows, read and write, and
    `tag_release` needs Pull requests, read only. It needs no webhook.
-2. **Apply the module.** Leave `app_id` out if there is no app yet.
+2. **Apply the module** with `setup_page = false`.
 3. **Load the key.** Make a private key in the app's settings, upload the `.pem` file to
    [AWS CloudShell](https://console.aws.amazon.com/cloudshell/home) in the same account and
    region, and run:
@@ -84,7 +84,7 @@ halfway, and the fallback.
    bash import-key.sh alias/aws-mgmt-github-access-1-kms
    ```
 
-4. **Set `app_id`** to the App ID on the app's settings page, and apply again.
+4. **Set `app_id`** in `github` to the App ID on the app's settings page, and apply again.
 
 `callers` are IAM roles you have. `jobs` are GitHub Actions jobs, by the subject they sign in to AWS
 with: the module makes one role for them, `<name>-<function>-job-role`, which can call that function
