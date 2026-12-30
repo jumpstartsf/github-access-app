@@ -97,11 +97,7 @@ test("open-pull-request opens one, updates it, closes it, and leaves a person's 
   });
   await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // left by a run that was cut off
   try {
-    let first = await send("one\n");
-    if (first.body?.opened === false) { // that run's pull request
-      assert.ok((await close(first.body.number))?.closed);
-      first = await send("one\n");
-    }
+    const first = await send("one\n");
     assert.ok(first.body?.opened, first.error);
     const second = await send(`${new Date().toISOString()}\n`);
     assert.deepEqual([second.body?.number, second.body?.opened], [first.body.number, false], second.error);
@@ -113,7 +109,7 @@ test("open-pull-request opens one, updates it, closes it, and leaves a person's 
     // Someone else's commit makes the branch theirs. The settings token stands in for a person: it's
     // the same app, so the commit names another author.
     const base = (await github(read, "GET", `${repo}/git/commits/${second.body.commit}`)).body;
-    const theirs = (await github(change, "POST", `${repo}/git/commits`, { message: "By someone else", tree: base.tree.sha, parents: [second.body.commit], author: { name: "Someone else", email: "someone@example.com" } })).body.sha;
+    const theirs = (await github(change, "POST", `${repo}/git/commits`, { message: "By someone else", tree: base.tree.sha, parents: [second.body.commit], author: { name: "Someone else", email: "nobody@example.invalid" } })).body.sha;
     assert.equal((await github(change, "PATCH", `${repo}/git/refs/heads/${branch}`, { sha: theirs })).status, 200);
     assert.match((await send("three\n")).error, /Someone else pushed/);
   } finally {
