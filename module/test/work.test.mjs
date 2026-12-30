@@ -40,6 +40,18 @@ test("brings its own one up to date, and closes the one it replaces", async () =
   assert.equal(r.files(again.commit)[CONFIG], "a: 3\n");
 });
 
+test("asks teams for a review once, and opens it anyway when GitHub won't ask them", async () => {
+  const review = { labels: ["access-request"], review_teams: ["team-security"] };
+  assert.equal((await open(review)).asked, true);
+  assert.deepEqual(r.pulls[0].asked, ["team-security"]);
+  r.posts = [];
+  const again = await open({ ...review, title: "Newer" });
+  assert.deepEqual([again.opened, "asked" in again, r.posts.some((p) => p.endsWith("requested_reviewers"))], [false, false, false]);
+  const other = await open({ branch: "jumpstart/other", review_teams: ["team-gone"] });
+  assert.deepEqual([other.opened, other.asked], [true, false]);
+  spent();
+});
+
 test("leaves a branch someone pushed to, and someone else's pull request", async () => {
   await open();
   r.refs.set("heads/jumpstart/updates", r.commit({ [CONFIG]: "mine" }, { on: [r.refs.get("heads/jumpstart/updates")] }));
@@ -113,7 +125,7 @@ test("refuses what it doesn't take, before it signs in", async () => {
   const bad = [
     { branch: "main" }, { branch: "jumpstart" }, { branch: "jumpstart/../main" }, { branch: "jumpstart/a..b" }, { branch: "jumpstart//a" }, { branch: "refs/heads/main" },
     { files: [] }, { files: [{ path: "../x", content: "" }] }, { files: [{ path: "/x", content: "" }] }, { files: [{ path: ".git/config", content: "" }] }, { files: [{ path: "a", content: "", mode: "120000" }] },
-    { files: [{ path: "a", content: "1" }, { path: "a", content: "2" }] }, { repository: "acme/infra" }, { repository: ".." }, { commit: "main" }, { labels: ["bug"] }, { merge: true }, { base: "release" }, { permissions: { administration: "write" } },
+    { files: [{ path: "a", content: "1" }, { path: "a", content: "2" }] }, { repository: "acme/infra" }, { repository: ".." }, { commit: "main" }, { labels: ["bug"] }, { review_teams: ["acme/admins"] }, { review_teams: "admins" }, { merge: true }, { base: "release" }, { permissions: { administration: "write" } },
   ];
   for (const more of bad) await assert.rejects(open(more), { name: "RefusedError" }, JSON.stringify(more));
   assert.equal(w.requests.length, 0);

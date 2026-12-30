@@ -90,15 +90,17 @@ const repo = `/repos/${ORG}/${REPO}`;
 const main = async () => (await github(read, "GET", `${repo}/git/ref/heads/main`)).body.object.sha;
 
 test("open-pull-request opens one, updates it, closes it, and leaves a person's branch alone", async () => {
-  const branch = "jumpstart/e2e", commit = await main();
+  const branch = "jumpstart/e2e", commit = await main(), access = `/orgs/${ORG}/teams/${TEAM}${repo}`;
   const close = async (number) => (await invoke("changes", "open-pull-request", { repository: REPO, close: number, body: "The test is over." })).body;
   const send = (text, more) => invoke("changes", "open-pull-request", {
     repository: REPO, branch, commit, title: "Test: a pull request by the dev copy", body: "github-access-app's tests opened this, and delete its branch when they are done.", files: [{ path: "e2e.txt", content: text }], ...more,
   });
   await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // left by a run that was cut off
   try {
-    const first = await send("one\n");
+    assert.equal((await github(change, "PUT", access, { permission: "pull" })).status, 204); // a team without access can't be asked
+    const first = await send("one\n", { labels: ["access-request"], review_teams: [TEAM] });
     assert.ok(first.body?.opened, first.error);
+    assert.equal(first.body.asked, true, "the team wasn't asked for a review");
     const second = await send(`${new Date().toISOString()}\n`);
     assert.deepEqual([second.body?.number, second.body?.opened], [first.body.number, false], second.error);
     assert.equal(await main(), commit, "main moved");
@@ -113,7 +115,7 @@ test("open-pull-request opens one, updates it, closes it, and leaves a person's 
     assert.equal((await github(change, "PATCH", `${repo}/git/refs/heads/${branch}`, { sha: theirs })).status, 200);
     assert.match((await send("three\n")).refused, /Someone else pushed/);
   } finally {
-    await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`);
+    await Promise.all([`${repo}/git/refs/heads/${branch}`, access].map((path) => github(change, "DELETE", path)));
   }
 });
 
