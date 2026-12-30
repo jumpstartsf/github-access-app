@@ -70,7 +70,12 @@ export async function work(use, input) {
   if (before) await api("PATCH", `/git/refs/heads/${branch}`, { sha, force: true });
   else await api("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha });
 
-  const [open] = await api("GET", `/pulls?state=open&base=${encodeURIComponent(main)}&head=${encodeURIComponent(`${org}:${branch}`)}`);
+  let [open] = await api("GET", `/pulls?state=open&base=${encodeURIComponent(main)}&head=${encodeURIComponent(`${org}:${branch}`)}`);
+  // GitHub can leave one open after its branch is deleted, and it never follows a new branch.
+  if (open && !before) {
+    await shut(use, open, "This one's branch was deleted, so a new pull request takes its place.");
+    open = undefined;
+  }
   const pull = open ? await api("PATCH", `/pulls/${open.number}`, { title, body }) : await api("POST", "/pulls", { title, body, head: branch, base: main });
   for (const name of input.labels ?? []) await api("POST", "/labels", { name, ...LABELS[name] }).catch(or(422, null));
   if (input.labels?.length) await api("POST", `/issues/${pull.number}/labels`, { labels: input.labels });
