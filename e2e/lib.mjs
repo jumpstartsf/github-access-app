@@ -20,7 +20,7 @@ export async function aws(role, ...args) {
   }
 }
 
-/** Invokes a function as a role. A function's own failure comes back as error, AWS's refusal as denied. */
+/** Invokes a function as a role. What it won't do comes back as refused, its failure as error, and AWS's refusal as denied. */
 export async function invoke(role, name, payload = {}, qualifier = "live") {
   const folder = await mkdtemp(join(tmpdir(), "access-")), file = join(folder, "out.json");
   try {
@@ -29,7 +29,8 @@ export async function invoke(role, name, payload = {}, qualifier = "live") {
     if (!r.ok) return /AccessDenied/.test(r.out) ? { denied: true } : { error: r.out };
     const body = JSON.parse(await readFile(file, "utf8"));
     if (body?.token) console.log(`::add-mask::${body.token}`);
-    return JSON.parse(r.out).FunctionError ? { error: body.errorMessage } : { body };
+    if (JSON.parse(r.out).FunctionError) return { error: body.errorMessage };
+    return body?.refused ? { refused: body.refused, error: body.refused } : { body };
   } finally {
     await rm(folder, { recursive: true });
   }
