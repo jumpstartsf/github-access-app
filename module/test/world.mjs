@@ -2,7 +2,7 @@
 import { createVerify, generateKeyPairSync, createSign } from "node:crypto";
 import { missing } from "../src/github.mjs";
 
-export function world({ permissions = {}, installed = true, suspended = false, states = { new: "Enabled" }, generous = false } = {}) {
+export function world({ permissions = {}, installed = true, suspended = false, states = { new: "Enabled" }, generous = false, repo } = {}) {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const w = { requests: [], tokens: new Map(), logs: [], signedWith: [], fail: [], deny: 0, waited: 0 };
   w.kms = {
@@ -25,7 +25,7 @@ export function world({ permissions = {}, installed = true, suspended = false, s
       if (w.claims.iss !== "123") return answer(401, { message: "Integration not found" });
     } else if (!w.tokens.has(bearer)) return answer(401, { message: "Bad credentials" });
     if (app && method === "GET" && path === "/orgs/acme/installation") {
-      return installed ? answer(200, { id: 7, permissions, html_url: "https://github.com/organizations/acme/settings/installations/7", suspended_at: suspended ? "2026-01-01" : null }) : answer(404, { message: "Not Found" });
+      return installed ? answer(200, { id: 7, app_slug: "acme-jumpstart", permissions, html_url: "https://github.com/organizations/acme/settings/installations/7", suspended_at: suspended ? "2026-01-01" : null }) : answer(404, { message: "Not Found" });
     }
     if (app && method === "POST" && path === "/app/installations/7/access_tokens") {
       const asked = JSON.parse(body);
@@ -37,6 +37,7 @@ export function world({ permissions = {}, installed = true, suspended = false, s
     }
     if (!app && method === "GET" && path.startsWith("/installation/repositories")) return answer(200, { total_count: 1 });
     if (!app && method === "DELETE" && path === "/installation/token") { w.tokens.delete(bearer); return answer(204); }
+    if (!app && repo && path.startsWith(`/repos/acme/${repo.name}`) && w.tokens.get(bearer).repositories?.includes(repo.name)) return answer(...repo.answer(method, path.slice(`/repos/acme/${repo.name}`.length), body && JSON.parse(body), w.tokens.get(bearer).permissions));
     return answer(404, { message: `No ${method} ${path} here` });
   };
   w.options = { kms: w.kms, fetch: w.fetch, wait: async (ms) => { w.waited += ms; }, log: (line) => w.logs.push(line) };

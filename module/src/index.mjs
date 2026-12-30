@@ -1,11 +1,13 @@
 // The entry point of every function. FUNCTION says which one this copy is, and
 // Terraform sets it: a request can't change it.
 //
-//   {}                             does the function's work
+//   {}                             gives the function's token, or, for one that does
+//                                  the work itself, what that work is
 //   {"check": true}                proves the whole path works, and gives nothing
 //   {"check": true, "deploy": true}  the same, before a new version takes over
 import { FUNCTIONS } from "./functions.mjs";
 import { installationToken, request, revoke } from "./github.mjs";
+import { refuse } from "./input.mjs";
 import { NotReadyError, signer } from "./key.mjs";
 
 const list = (text) => (text ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -21,10 +23,10 @@ export function configuration(env) {
 export async function run(event, env, { kms, wait = pause, log = console.log, ...options } = {}) {
   const c = configuration(env);
   const note = (what) => log(JSON.stringify({ function: c.name, org: c.org, ...what }));
-  const token = async () => {
+  const token = async (permissions = c.spec.permissions, repositories = c.repositories) => {
     if (!c.appId) throw new NotReadyError("app", "This has no GitHub app yet: set github.app_id.");
     return installationToken({
-      org: c.org, appId: c.appId, sign: await signer(c.keys, kms), permissions: c.spec.permissions, repositories: c.repositories, wait, ...options,
+      org: c.org, appId: c.appId, sign: await signer(c.keys, kms), permissions, repositories, wait, ...options,
     });
   };
 
@@ -52,11 +54,35 @@ export async function run(event, env, { kms, wait = pause, log = console.log, ..
     }
   }
 
+  if (c.spec.gives === "work") return work(c, token, note, event, { wait, ...options });
+
   const unknown = Object.keys(event ?? {});
   if (unknown.length) throw new Error(`${c.name} takes no settings, and got ${unknown.join(", ")}`);
-  const made = await token();
+  const { bot, ...made } = await token();
   note({ gave: "token", expires_at: made.expires_at, permissions: made.permissions });
   return made;
+}
+
+/** Runs one request of a function that does the work, with a token for its one repo that ends with it. */
+async function work(c, token, note, event, options) {
+  let input, made;
+  try {
+    input = c.spec.read(event);
+    const { repository } = input;
+    if (c.repositories.length && !c.repositories.includes(repository)) refuse(`This isn't allowed to work on ${repository}.`);
+    made = await token(c.spec.needs(input), [repository]);
+    const api = (method, path, body) => request(made.token, method, `/repos/${c.org}/${repository}${path}`, body, options);
+    // What to take in place of an answer GitHub gives for a normal reason.
+    const or = (status, value) => (e) => { if (e.status === status) return value; throw e; };
+    const result = await c.spec.work({ api, or, org: c.org, repository, bot: made.bot }, input);
+    note({ did: result, repository });
+    return result;
+  } catch (e) {
+    note({ failed: e.message, repository: input?.repository });
+    throw e;
+  } finally {
+    if (made) await revoke(made.token, options);
+  }
 }
 
 export const handler = (event) => run(event, process.env);

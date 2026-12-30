@@ -1,6 +1,8 @@
 // What each function may ask GitHub for. This is the whole list: a caller picks a
 // function, and AWS decides which ones it may call. Nothing in a request can add
 // a permission.
+import * as pullRequest from "./pull-request.mjs";
+import * as release from "./release.mjs";
 
 const settings = (level) => ({
   organization_administration: level,
@@ -19,4 +21,9 @@ export const FUNCTIONS = {
   read_settings: { gives: "token", permissions: settings("read") },
   // Terraform applies. The only one with admin.
   change_settings: { gives: "token", permissions: settings("write") },
+
+  // These do the work themselves, and give no token. permissions is the most one
+  // request can use: each gets a token for one repo, with what it needs.
+  open_pull_request: { gives: "work", permissions: { contents: "write", pull_requests: "write", workflows: "write" }, read: pullRequest.read, needs: pullRequest.permissions, work: pullRequest.work },
+  tag_release: { gives: "work", permissions: { contents: "write", pull_requests: "read" }, read: release.read, needs: release.permissions, work: release.work },
 };

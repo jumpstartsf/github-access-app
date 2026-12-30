@@ -6,9 +6,10 @@ import { world } from "./world.mjs";
 
 const env = (name, more) => ({ FUNCTION: name, ORG: "acme", APP_ID: "123", KEYS: "old,new", ...more });
 const all = FUNCTIONS.change_settings.permissions;
+const gives = (what) => Object.entries(FUNCTIONS).filter(([, f]) => f.gives === what);
 
-test("each function's token holds its own permissions and nothing else", async () => {
-  for (const [name, { permissions }] of Object.entries(FUNCTIONS)) {
+test("each token holds its function's permissions and nothing else", async () => {
+  for (const [name, { permissions }] of gives("token")) {
     const w = world({ permissions: { ...all, issues: "write" } });
     const made = await run({}, env(name), w.options);
     assert.deepEqual(made.permissions, { metadata: "read", ...permissions });
@@ -16,8 +17,8 @@ test("each function's token holds its own permissions and nothing else", async (
   }
 });
 
-test("only change_settings can write", () => {
-  for (const [name, { permissions }] of Object.entries(FUNCTIONS)) {
+test("only change_settings gives a token that can write", () => {
+  for (const [name, { permissions }] of gives("token")) {
     if (name !== "change_settings") assert.ok(Object.values(permissions).every((level) => level === "read"), name);
   }
 });
@@ -26,6 +27,14 @@ test("a request can't choose permissions, repos or the function", async () => {
   for (const event of [{ permissions: { contents: "write" } }, { repositories: ["x"] }, { FUNCTION: "change_settings" }, { function: "change_settings" }]) {
     const w = world({ permissions: all });
     await assert.rejects(run(event, env("read_settings"), w.options), /takes no settings/);
+    assert.equal(w.requests.length, 0);
+  }
+});
+
+test("a function that does the work never gives a token, whatever it answers", async () => {
+  for (const [name, { permissions }] of gives("work")) {
+    const w = world({ permissions });
+    await assert.rejects(run({}, env(name), w.options), /repository must be/);
     assert.equal(w.requests.length, 0);
   }
 });

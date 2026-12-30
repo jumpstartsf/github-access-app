@@ -29,8 +29,8 @@ variable "functions" {
   default     = {}
 
   validation {
-    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings"], f)])
-    error_message = "functions takes read_settings and change_settings."
+    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "open_pull_request", "tag_release"], f)])
+    error_message = "functions takes read_settings, change_settings, open_pull_request and tag_release."
   }
 }
 
