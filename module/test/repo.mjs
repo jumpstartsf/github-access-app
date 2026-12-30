@@ -46,7 +46,7 @@ export function repo(name = "infra") {
       if (at === "/pulls") return [200, r.pulls.filter((p) => p.state === "open" && `acme:${p.head.ref}` === q.get("head"))];
       if ((m = /^\/pulls\/(\d+)$/.exec(at))) { const p = r.pulls[m[1] - 1]; return p ? [200, { ...p, head: { ...p.head, sha: p.head.sha }, mergeable_state: r.state }] : no(); }
       if ((m = /^\/actions\/runs\/(\d+)$/.exec(at))) { const run = r.waiting.get(Number(m[1])); return may.actions !== "read" ? no(403) : run ? [200, { id: Number(m[1]), run_attempt: 1, status: "queued", html_url: `https://github.com/acme/${name}/actions/runs/${m[1]}`, ...run }] : no(); }
-      if (at === "/actions/runs") return may.actions === "read" ? [200, { workflow_runs: (r.runs ?? ["completed"]).map((status) => ({ status })) }] : no(403);
+      if (at === "/actions/runs") return may.actions === "read" ? [200, { workflow_runs: (r.runs ?? ["completed"]).map((run) => ({ conclusion: "success", updated_at: "2026-12-30T00:00:00Z", ...(typeof run === "string" ? { status: run } : run) })) }] : no(403);
       if ((m = /^\/pulls\/(\d+)\/reviews$/.exec(at))) return [200, r.reviews[m[1]] ?? []];
       if ((m = /^\/pulls\/(\d+)\/commits$/.exec(at))) { const main = r.history(r.refs.get("heads/main")); return [200, r.history(r.pulls[m[1] - 1].head.sha).filter((c) => !main.includes(c)).map(shown)]; }
       if ((m = /^\/collaborators\/(.+)\/permission$/.exec(at))) return [200, { permission: r.rights[m[1]] ?? "read" }];

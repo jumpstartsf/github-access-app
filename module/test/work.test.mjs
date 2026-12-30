@@ -176,6 +176,20 @@ test("waits for checks, and gets the newest main first", async () => {
   spent();
 });
 
+test("waits while GitHub hasn't noticed yet that the last check passed", async () => {
+  await open();
+  r.posts = [];
+  r.state = "blocked";
+  const at = (seconds) => new Date(Date.now() - seconds * 1000).toISOString();
+  r.runs = [{ status: "completed", updated_at: at(600) }, { status: "completed", updated_at: at(3) }];
+  assert.match((await merge()).waiting, /only just passed/);
+  r.runs = [{ status: "completed", updated_at: at(600) }];
+  await assert.rejects(merge(), /needs a review/);
+  r.runs = [{ status: "completed", updated_at: at(3), conclusion: "failure" }];
+  await assert.rejects(merge(), /a check failed/);
+  nothing();
+});
+
 test("merges nothing else", async () => {
   const mine = r.commit({ x: "1" }, { on: [main] });
   r.refs.set("heads/dan", mine);
