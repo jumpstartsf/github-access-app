@@ -4,7 +4,7 @@ One GitHub app per company, owned by that company, with its private key in the
 company's own AWS. Terraform plans, applies and other jobs each get only their part of
 what the app can do, for an hour at most.
 
-It is part of [Jumpstart](https://app.sundeepbath.com), and works without it.
+It is part of [Jumpstart](https://sundeepbath.com), and works without it.
 
 > **Status:** being built. It covers Terraform plans and applies, pull requests and release
 > tags. CI runners and monitoring come next.
