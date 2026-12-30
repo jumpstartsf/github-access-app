@@ -18,6 +18,11 @@ output "job_roles" {
   value       = { for f, r in aws_iam_role.job : f => r.arn }
 }
 
+output "partner_role" {
+  description = "The ARN of the role partners open pull requests with, or null without partners."
+  value       = one(aws_iam_role.partner[*].arn)
+}
+
 output "app_id" {
   description = "The app's ID: github.app_id, or the one the setup page saved. null while there is no app."
   value       = local.app_id

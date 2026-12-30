@@ -127,6 +127,46 @@ run "jobs_with_a_wildcard" {
   expect_failures = [var.functions]
 }
 
+run "partners_only_open_pull_requests" {
+  variables {
+    functions = {
+      read_settings     = { callers = ["plan-role"] }
+      open_pull_request = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] }
+    }
+  }
+  assert {
+    condition = jsondecode(aws_iam_role.partner[0].assume_role_policy).Statement == [{
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::999999999999:role/upkeep-role" }
+      Action    = "sts:AssumeRole"
+      Condition = { StringEquals = { "sts:ExternalId" = "partner-acme-0001" } }
+    }]
+    error_message = "Only the partner's one role gets in, and only with the external ID for this company."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.partner[0].policy).Statement[*].Resource == [aws_lambda_alias.live["open_pull_request"].arn] && jsondecode(aws_iam_role_policy.partner[0].policy).Statement[0].Action == "lambda:InvokeFunction"
+    error_message = "A partner calls the function that opens pull requests, and nothing else."
+  }
+}
+
+run "partners_never_get_a_token" {
+  command = plan
+  variables { functions = { change_settings = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] } } }
+  expect_failures = [var.functions]
+}
+
+run "a_partner_is_one_role" {
+  command = plan
+  variables { functions = { open_pull_request = { partners = [{ role_arn = "arn:aws:iam::999999999999:root", external_id = "partner-acme-0001" }] } } }
+  expect_failures = [var.functions]
+}
+
+run "a_partner_needs_an_external_id" {
+  command = plan
+  variables { functions = { open_pull_request = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "acme" }] } } }
+  expect_failures = [var.functions]
+}
+
 run "no_setup_page_when_turned_off" {
   variables {
     github     = { org = "acme" }

@@ -91,6 +91,16 @@ with: the module makes one role for them, `<name>-<function>-job-role`, which ca
 and nothing else. It needs GitHub's OIDC provider in the account. Let an environment in, as here, and
 have it deploy from `main` only.
 
+`partners` let a service of another company open pull requests, such as one that keeps your repos up to
+date. Name the one role it calls from and the external ID it uses for you:
+
+```hcl
+open_pull_request = { partners = [{ role_arn = "arn:aws:iam::111122223333:role/upkeep-role", external_id = "<from the partner>" }] }
+```
+
+It gets a role of its own, `<name>-partner-role`, that can call this function and nothing else. It never
+gets a token or your key, and it can't merge. Take the line out and it's gone.
+
 A job then gets a token with:
 
 ```bash
