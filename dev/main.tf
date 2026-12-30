@@ -27,7 +27,7 @@ data "aws_caller_identity" "current" {}
 
 locals {
   # Jumpstart-sf Dev's App ID, from its settings page. It isn't a secret.
-  app_id = null
+  app_id = 6462297
 }
 
 module "access" {
