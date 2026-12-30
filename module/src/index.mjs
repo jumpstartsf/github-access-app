@@ -3,11 +3,12 @@
 //
 //   {}                             gives the function's token, or, for one that does
 //                                  the work itself, what that work is
+//                                  or {"refused": "why"} when it won't do it
 //   {"check": true}                proves the whole path works, and gives nothing
 //   {"check": true, "deploy": true}  the same, before a new version takes over
 import { FUNCTIONS } from "./functions.mjs";
 import { installationToken, request, revoke } from "./github.mjs";
-import { refuse } from "./input.mjs";
+import { refuse, RefusedError } from "./input.mjs";
 import { NotReadyError, signer } from "./key.mjs";
 
 const list = (text) => (text ?? "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -57,7 +58,7 @@ export async function run(event, env, { kms, wait = pause, log = console.log, ..
   if (c.spec.gives === "work") return work(c, token, note, event, { wait, ...options });
 
   const unknown = Object.keys(event ?? {});
-  if (unknown.length) throw new Error(`${c.name} takes no settings, and got ${unknown.join(", ")}`);
+  if (unknown.length) refuse(`${c.name} takes no settings, and got ${unknown.join(", ")}`);
   const { bot, ...made } = await token();
   note({ gave: "token", expires_at: made.expires_at, permissions: made.permissions });
   return made;
@@ -78,11 +79,20 @@ async function work(c, token, note, event, options) {
     note({ did: result, repository });
     return result;
   } catch (e) {
-    note({ failed: e.message, repository: input?.repository });
+    note({ [e instanceof RefusedError ? "refused" : "failed"]: e.message, repository: input?.repository });
     throw e;
   } finally {
     if (made) await revoke(made.token, options);
   }
 }
 
-export const handler = (event) => run(event, process.env);
+/**
+ * A refusal is an answer: the function did its job. Thrown, it would count as an error
+ * in AWS and set off the alarm that means something is broken.
+ */
+export const answer = (...request) => run(...request).catch((e) => {
+  if (e instanceof RefusedError) return { refused: e.message };
+  throw e;
+});
+
+export const handler = (event) => answer(event, process.env);

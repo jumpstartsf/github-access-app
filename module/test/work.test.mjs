@@ -128,7 +128,7 @@ test("the log says what it did, and never the token or the files", async () => {
   await open({ files: [{ path: "a", content: "contents of a" }] });
   await assert.rejects(open({ commit: "f".repeat(40) }));
   assert.match(w.logs[0], /"did":\{"number":1/);
-  assert.match(w.logs[1], /"failed":".*isn't on main/);
+  assert.match(w.logs[1], /"refused":".*isn't on main/);
   assert.doesNotMatch(w.logs.join(), /ghs_|contents of a/);
 });
 
