@@ -1,0 +1,75 @@
+mock_provider "aws" {
+  mock_data "aws_caller_identity" { defaults = { account_id = "111122223333" } }
+  mock_data "aws_partition" { defaults = { partition = "aws" } }
+  mock_data "aws_region" { defaults = { region = "us-west-2" } }
+  mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::111122223333:role/mock" } }
+  mock_resource "aws_kms_external_key" { defaults = { arn = "arn:aws:kms:us-west-2:111122223333:key/mock" } }
+  mock_resource "aws_lambda_alias" { defaults = { arn = "arn:aws:lambda:us-west-2:111122223333:function:mock:live" } }
+  mock_resource "aws_cloudwatch_event_rule" { defaults = { arn = "arn:aws:events:us-west-2:111122223333:rule/mock" } }
+  mock_resource "aws_cloudwatch_log_group" { defaults = { arn = "arn:aws:logs:us-west-2:111122223333:log-group:mock" } }
+  mock_resource "aws_lambda_invocation" { defaults = { result = "{\"ok\":true,\"waiting\":\"key\"}" } }
+}
+
+variables {
+  github = { org = "acme", app_id = 123 }
+  functions = {
+    read_settings   = { callers = ["plan-role"] }
+    change_settings = { callers = ["apply-role"] }
+  }
+}
+
+run "each_caller_gets_one_function" {
+  assert {
+    condition     = toset(keys(aws_iam_role_policy.caller)) == toset(["read_settings/plan-role", "change_settings/apply-role"])
+    error_message = "Each caller gets only the function it was listed under."
+  }
+  assert {
+    condition     = alltrue([for p in aws_iam_role_policy.caller : jsondecode(p.policy).Statement[0].Action == "lambda:InvokeFunction" && !strcontains(p.policy, "*")])
+    error_message = "A caller may invoke one alias and nothing else."
+  }
+  assert {
+    condition     = aws_lambda_function.this["read_settings"].environment[0].variables.FUNCTION == "read_settings"
+    error_message = "FUNCTION decides the permissions, so it must match."
+  }
+}
+
+run "only_the_functions_sign" {
+  assert {
+    condition = anytrue([for s in jsondecode(aws_kms_external_key.this["1"].policy).Statement :
+    s.Effect == "Deny" && s.Action == "kms:Sign" && s.Principal == "*" && can(s.Condition.ArnNotEquals["aws:PrincipalArn"])])
+    error_message = "Nobody but the functions may sign, admins included."
+  }
+}
+
+run "live_waits_for_the_check" {
+  assert {
+    condition     = jsondecode(aws_lambda_invocation.check["read_settings"].input).deploy == true && aws_lambda_invocation.check["read_settings"].qualifier == "candidate"
+    error_message = "The check runs the newest version."
+  }
+  assert {
+    condition     = output.not_ready
+    error_message = "The output says when the key is still to be loaded."
+  }
+}
+
+run "two_keys_while_one_is_replaced" {
+  variables { keys = ["1", "2"] }
+  assert {
+    condition     = output.key_aliases[1] == "alias/aws-mgmt-github-access-2-kms" && length(split(",", aws_lambda_function.this["read_settings"].environment[0].variables.KEYS)) == 2
+    error_message = "Both keys work while the new one is loaded."
+  }
+}
+
+run "before_there_is_an_app" {
+  variables { github = { org = "acme" } }
+  assert {
+    condition     = length(aws_cloudwatch_event_target.check) == 0 && aws_lambda_function.this["read_settings"].environment[0].variables.APP_ID == ""
+    error_message = "Without an app there is nothing to check every hour."
+  }
+}
+
+run "unknown_function" {
+  command = plan
+  variables { functions = { everything = {} } }
+  expect_failures = [var.functions]
+}

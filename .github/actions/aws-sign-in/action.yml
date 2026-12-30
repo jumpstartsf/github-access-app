@@ -1,0 +1,25 @@
+# Signs in to AWS with this job's GitHub identity. No key is stored.
+name: AWS sign-in
+description: Puts this job's GitHub identity where the aws CLI and Terraform find it.
+inputs:
+  role:
+    description: The role to sign in as, by name.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ROLE: ${{ inputs.role }}
+      run: |
+        set -euo pipefail
+        umask 077
+        [[ "${AWS_ACCOUNT_ID:-}" =~ ^[0-9]{12}$ ]] || { echo "::error::The dev environment has no AWS_ACCOUNT_ID variable. Jumpstart's infra sets it."; exit 1; }
+        file="$RUNNER_TEMP/aws-identity"
+        curl -sSf --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -re .value > "$file"
+        {
+          echo "AWS_WEB_IDENTITY_TOKEN_FILE=$file"
+          echo "AWS_ROLE_ARN=arn:aws:iam::$AWS_ACCOUNT_ID:role/$ROLE"
+          echo "AWS_ROLE_SESSION_NAME=run-$GITHUB_RUN_ID"
+        } >> "$GITHUB_ENV"

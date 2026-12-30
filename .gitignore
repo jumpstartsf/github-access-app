@@ -1,0 +1,9 @@
+.terraform/
+module/.terraform.lock.hcl
+module/build/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.pem
+*.key
+.env

@@ -1,0 +1,44 @@
+// A GitHub and a KMS that live in memory. The signature is checked for real.
+import { createVerify, generateKeyPairSync, createSign } from "node:crypto";
+import { missing } from "../src/github.mjs";
+
+export function world({ permissions = {}, installed = true, suspended = false, states = { new: "Enabled" }, generous = false } = {}) {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const w = { requests: [], tokens: new Map(), logs: [], signedWith: [], fail: [], deny: 0, waited: 0 };
+  w.kms = {
+    describe: async (id) => {
+      if (w.deny-- > 0) throw Object.assign(new Error("not allowed yet"), { name: "AccessDeniedException" });
+      return states[id];
+    },
+    sign: async (id, data) => { w.signedWith.push(id); return createSign("RSA-SHA256").update(data).sign(privateKey); },
+  };
+  const answer = (status, body) => ({ ok: status < 300, status, json: async () => body });
+  w.fetch = async (url, { method, headers, body }) => {
+    const path = url.replace("https://api.github.com", ""), bearer = headers.Authorization.slice(7);
+    w.requests.push({ method, path, body: body && JSON.parse(body) });
+    if (w.fail.length) return answer(w.fail.shift(), { message: "Server Error" });
+    const app = bearer.split(".").length === 3;
+    if (app) {
+      const [head, claims, signature] = bearer.split(".");
+      if (!createVerify("RSA-SHA256").update(`${head}.${claims}`).verify(publicKey, signature, "base64url")) return answer(401, { message: "Bad credentials" });
+      w.claims = JSON.parse(Buffer.from(claims, "base64url"));
+      if (w.claims.iss !== "123") return answer(401, { message: "Integration not found" });
+    } else if (!w.tokens.has(bearer)) return answer(401, { message: "Bad credentials" });
+    if (app && method === "GET" && path === "/orgs/acme/installation") {
+      return installed ? answer(200, { id: 7, permissions, html_url: "https://github.com/organizations/acme/settings/installations/7", suspended_at: suspended ? "2026-01-01" : null }) : answer(404, { message: "Not Found" });
+    }
+    if (app && method === "POST" && path === "/app/installations/7/access_tokens") {
+      const asked = JSON.parse(body);
+      if (missing(asked.permissions, permissions).length) return answer(422, { message: "The permissions requested are not granted to this installation." });
+      const token = `ghs_${w.tokens.size + 1}`;
+      const made = { permissions: { metadata: "read", ...asked.permissions, ...(generous ? { secrets: "write" } : {}) }, repositories: asked.repositories };
+      w.tokens.set(token, made);
+      return answer(201, { token, expires_at: "2026-12-30T06:00:00Z", permissions: made.permissions });
+    }
+    if (!app && method === "GET" && path.startsWith("/installation/repositories")) return answer(200, { total_count: 1 });
+    if (!app && method === "DELETE" && path === "/installation/token") { w.tokens.delete(bearer); return answer(204); }
+    return answer(404, { message: `No ${method} ${path} here` });
+  };
+  w.options = { kms: w.kms, fetch: w.fetch, wait: async (ms) => { w.waited += ms; }, log: (line) => w.logs.push(line) };
+  return w;
+}

@@ -1,0 +1,264 @@
+# One GitHub app per company, with its private key in the company's own AWS.
+#
+#   <name>-<function>-fn   one Lambda function for each job. Its permissions on
+#                          GitHub are fixed in src/functions.mjs
+#   <name>-<key>-kms       the app's private key. It signs, and can't be copied
+#
+# AWS decides who may call which function: callers get lambda:InvokeFunction on
+# the function's "live" alias, and nothing else here.
+
+data "aws_caller_identity" "current" {}
+data "aws_partition" "current" {}
+data "aws_region" "current" {}
+
+locals {
+  account_id = data.aws_caller_identity.current.account_id
+  partition  = data.aws_partition.current.partition
+  region     = data.aws_region.current.region
+
+  descriptions = {
+    read_settings   = "Gives a token that reads the organization's settings and repos, for Terraform plans."
+    change_settings = "Gives a token that changes the organization's settings and repos, for Terraform applies."
+  }
+  slugs = { for f in keys(var.functions) : f => replace(f, "_", "-") }
+
+  callers = { for c in flatten([
+    for f, v in var.functions : [for role in v.callers : { function = f, role = role }]
+  ]) : "${c.function}/${c.role}" => c }
+}
+
+# ---- The key -------------------------------------------------------------------
+# Terraform makes the place for it. setup/import-key.sh loads the key, so it is
+# never in Terraform's state.
+
+resource "aws_kms_external_key" "this" {
+  for_each                = toset(var.keys)
+  description             = "Signs in to GitHub as the ${var.github.org} organization's Jumpstart app."
+  key_spec                = "RSA_2048"
+  key_usage               = "SIGN_VERIFY"
+  deletion_window_in_days = 30
+  tags                    = var.tags
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "Account"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      {
+        # Admins of this account included.
+        Sid       = "OnlyTheFunctionsSign"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "kms:Sign"
+        Resource  = "*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = [for r in aws_iam_role.this : r.arn] } }
+      },
+    ]
+  })
+}
+
+resource "aws_kms_alias" "this" {
+  for_each      = aws_kms_external_key.this
+  name          = "alias/${var.name}-${each.key}-kms"
+  target_key_id = each.value.id
+}
+
+# ---- Functions -----------------------------------------------------------------
+
+data "archive_file" "code" {
+  type             = "zip"
+  output_path      = "${path.module}/build/code.zip"
+  output_file_mode = "0644"
+
+  dynamic "source" {
+    for_each = fileset("${path.module}/src", "*.mjs")
+    content {
+      filename = source.value
+      content  = file("${path.module}/src/${source.value}")
+    }
+  }
+}
+
+resource "aws_iam_role" "this" {
+  for_each             = local.slugs
+  name                 = "${var.name}-${each.value}-role"
+  description          = "The GitHub access app's ${each.value} function."
+  permissions_boundary = var.permissions_boundary
+  tags                 = var.tags
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "lambda.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+      Condition = { StringEquals = { "aws:SourceAccount" = local.account_id } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "this" {
+  for_each = local.slugs
+  name     = "run"
+  role     = aws_iam_role.this[each.key].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = "${aws_cloudwatch_log_group.this[each.key].arn}:*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "kms:DescribeKey"
+        Resource = [for k in var.keys : aws_kms_external_key.this[k].arn]
+      },
+      {
+        Effect    = "Allow"
+        Action    = "kms:Sign"
+        Resource  = [for k in var.keys : aws_kms_external_key.this[k].arn]
+        Condition = { StringEquals = { "kms:SigningAlgorithm" = "RSASSA_PKCS1_V1_5_SHA_256" } }
+      },
+    ]
+  })
+}
+
+resource "aws_cloudwatch_log_group" "this" {
+  for_each          = local.slugs
+  name              = "/aws/lambda/${var.name}-${each.value}-fn"
+  retention_in_days = var.log_days
+  tags              = var.tags
+}
+
+resource "aws_lambda_function" "this" {
+  for_each         = local.slugs
+  function_name    = "${var.name}-${each.value}-fn"
+  description      = local.descriptions[each.key]
+  role             = aws_iam_role.this[each.key].arn
+  runtime          = "nodejs24.x"
+  architectures    = ["arm64"]
+  handler          = "index.handler"
+  filename         = data.archive_file.code.output_path
+  source_code_hash = data.archive_file.code.output_base64sha256
+  timeout          = 60
+  memory_size      = 256
+  publish          = true
+  tags             = var.tags
+
+  environment {
+    variables = {
+      FUNCTION     = each.key
+      ORG          = var.github.org
+      APP_ID       = var.github.app_id == null ? "" : tostring(var.github.app_id)
+      KEYS         = join(",", [for k in var.keys : aws_kms_external_key.this[k].arn])
+      REPOSITORIES = join(",", var.only_repositories)
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.this]
+}
+
+# ---- A new version proves itself first -----------------------------------------
+# Each change makes a new version, which "candidate" points to at once. Then the
+# check gets a real token with it. Only if that works does "live", which callers
+# use, move to it. If not, the apply fails and the old version stays live.
+
+resource "aws_lambda_alias" "candidate" {
+  for_each         = local.slugs
+  name             = "candidate"
+  description      = "The newest version, being checked."
+  function_name    = aws_lambda_function.this[each.key].function_name
+  function_version = aws_lambda_function.this[each.key].version
+}
+
+resource "aws_lambda_invocation" "check" {
+  for_each        = local.slugs
+  function_name   = aws_lambda_function.this[each.key].function_name
+  qualifier       = aws_lambda_alias.candidate[each.key].name
+  lifecycle_scope = "CRUD" # a new version changes the input, which runs it again
+  input = jsonencode({
+    check   = true
+    deploy  = true
+    version = aws_lambda_alias.candidate[each.key].function_version
+  })
+}
+
+resource "aws_lambda_alias" "live" {
+  for_each         = local.slugs
+  name             = "live"
+  description      = "The version callers use. It moves only after the check passes."
+  function_name    = aws_lambda_function.this[each.key].function_name
+  function_version = aws_lambda_function.this[each.key].version
+
+  depends_on = [aws_lambda_invocation.check]
+}
+
+# ---- Who may call them ---------------------------------------------------------
+
+resource "aws_iam_role_policy" "caller" {
+  for_each = local.callers
+  name     = "${var.name}-${local.slugs[each.value.function]}"
+  role     = each.value.role
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = aws_lambda_alias.live[each.value.function].arn
+    }]
+  })
+}
+
+# ---- The hourly check ----------------------------------------------------------
+# Gets a real token and gives it back. Fails within the hour when someone deletes
+# the key, uninstalls the app or takes a permission away.
+
+resource "aws_cloudwatch_event_rule" "check" {
+  name                = "${var.name}-check-rule"
+  description         = "Checks every hour that each function still works."
+  schedule_expression = "rate(1 hour)"
+  tags                = var.tags
+}
+
+resource "aws_cloudwatch_event_target" "check" {
+  for_each  = { for f, slug in local.slugs : f => slug if var.github.app_id != null }
+  rule      = aws_cloudwatch_event_rule.check.name
+  target_id = each.value
+  arn       = aws_lambda_alias.live[each.key].arn
+  input     = jsonencode({ check = true })
+}
+
+resource "aws_lambda_permission" "check" {
+  for_each      = local.slugs
+  statement_id  = "HourlyCheck"
+  function_name = aws_lambda_function.this[each.key].function_name
+  qualifier     = aws_lambda_alias.live[each.key].name
+  action        = "lambda:InvokeFunction"
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.check.arn
+}
+
+# A failed check is tried twice more within three minutes, so one bad moment at
+# GitHub isn't an alarm.
+resource "aws_cloudwatch_metric_alarm" "errors" {
+  for_each            = local.slugs
+  alarm_name          = "${var.name}-${each.value}-errors-alarm"
+  alarm_description   = "The GitHub access app's ${each.value} function is failing. Its log group /aws/lambda/${var.name}-${each.value}-fn says why, and what to do."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  dimensions          = { FunctionName = aws_lambda_function.this[each.key].function_name }
+  statistic           = "Sum"
+  period              = 900
+  evaluation_periods  = 1
+  threshold           = 3
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "ignore" # stays as it is until the next hourly check
+  alarm_actions       = var.alarm_actions
+  ok_actions          = var.alarm_actions
+  tags                = var.tags
+}
