@@ -23,14 +23,15 @@ functions sit in front of it, one per job:
 | `read_settings` | A token that reads the organization's settings and repos | Terraform plans, drift checks |
 | `change_settings` | A token that changes them. The only one with admin | Terraform applies on `main` |
 | `open_pull_request` | No token. It opens the pull request, updates it or closes it | Bots that keep a repo up to date |
+| `merge_pull_request` | No token. It merges a pull request `open_pull_request` opened, once every check has passed | Repos that take updates without a person. Leave it out where a person should merge |
 | `tag_release` | No token. It tags the release and publishes it | The workflow that releases |
 
 - **AWS decides who may call what.** A caller is an IAM role, and it gets
   `lambda:InvokeFunction` on one function.
 - **A request can't ask for more.** Each function's permissions are fixed in
   [`functions.mjs`](module/src/functions.mjs), and one that gives a token takes no settings at all.
-- **Two do the work themselves,** so no write token leaves AWS. [What they
-  refuse](#what-the-last-two-refuse) is more than GitHub's permissions can say.
+- **Three do the work themselves,** so no write token leaves AWS. [What they
+  refuse](#what-the-last-three-refuse) is more than GitHub's permissions can say.
 - **Everything is on record.** The function's log has each token's time and permissions, and each
   pull request and tag. Never a token, or what is in a file.
 
@@ -72,7 +73,7 @@ The fallback, or for when you don't want a public page:
 1. **Create the app** in your organization's settings, with these permissions, and install
    it. Organization: Administration, Members and Custom repository roles. Repository:
    Administration, Contents, Environments and Variables. All read and write, and Actions
-   read only. `open_pull_request` also needs Pull requests and Workflows, read and write, and
+   read only. `open_pull_request` and `merge_pull_request` also need Pull requests and Workflows, read and write, and
    `tag_release` needs Pull requests, read only. It needs no webhook.
 2. **Apply the module** with `setup_page = false`.
 3. **Load the key.** Make a private key in the app's settings, upload the `.pem` file to
@@ -99,7 +100,8 @@ open_pull_request = { partners = [{ role_arn = "arn:aws:iam::111122223333:role/u
 ```
 
 It gets a role of its own, `<name>-partner-role`, that can call this function and nothing else. It never
-gets a token or your key, and it can't merge. Take the line out and it's gone.
+gets a token or your key, and it can't merge. To let it merge what it opened, once every check has
+passed, give `merge_pull_request` the same `partners`. Take the line out and it's gone.
 
 A job then gets a token with:
 
@@ -109,7 +111,7 @@ aws lambda invoke --function-name aws-mgmt-github-access-read-settings-fn --qual
 
 `out.json` holds `token`, `expires_at` and `permissions`. Mask the token before you print anything.
 
-The other two take what to do, and answer with what they did:
+The others take what to do, and answer with what they did:
 
 ```bash
 aws lambda invoke --function-name aws-mgmt-github-access-tag-release-fn --qualifier live --cli-binary-format raw-in-base64-out \
@@ -128,6 +130,13 @@ aws lambda invoke --function-name aws-mgmt-github-access-tag-release-fn --qualif
 
 To close a pull request it opened, send only `repository`, `close` with its number, and `body` with the reason.
 
+| `merge_pull_request` | |
+| --- | --- |
+| `repository`, `number`, `commit` | The pull request, and its latest commit |
+
+The answer has `merged`. When it is false, `waiting` says what for: ask again later. When the branch is
+behind the default one, this brings it up to date first.
+
 | `tag_release` | |
 | --- | --- |
 | `repository`, `tag`, `commit` | The tag looks like `v1.2.3` |
@@ -137,12 +146,16 @@ To close a pull request it opened, send only `repository`, `close` with its numb
 When one won't do what you ask, the answer is `{ "refused": "why" }`. Check for it: to AWS the call
 worked, so that a refusal never sets off the alarm. A real failure is an error of the function.
 
-## What the last two refuse
+## What the last three refuse
 
 **`open_pull_request`** can't merge, approve, or push to any branch outside `jumpstart/`. It builds only
 on a commit of the default branch, and leaves a branch alone once someone else pushed to it. In
 `.github/workflows` it changes only which release of Jumpstart's workflows a file names, because a
 pushed branch can start its own workflows.
+
+**`merge_pull_request`** merges only what `open_pull_request` opened, at the exact commit you name, and
+only while every commit in it is the app's own, signed by GitHub. Every workflow has to be done and
+passed. GitHub's rules for the default branch still hold, so where that branch needs a review, it waits for one.
 
 **`tag_release`** never moves a release or tags an older version than the newest. It tags only:
 

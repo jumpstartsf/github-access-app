@@ -70,6 +70,7 @@ test("AWS refuses a function to anyone but its own caller", async () => {
   assert.ok((await invoke("plan", "read-settings", {}, "")).denied);
   assert.ok((await invoke("changes", "tag-release")).denied);
   assert.ok((await invoke("release", "open-pull-request")).denied);
+  assert.ok((await invoke("release", "merge-pull-request")).denied);
 });
 
 test("a caller can't sign with the key itself", async () => {
@@ -128,6 +129,31 @@ test("open-pull-request refuses what it shouldn't do", async () => {
     [{ merge: true }, /doesn't take merge/],
   ]) assert.match((await invoke("changes", "open-pull-request", { ...ask, ...more })).refused, why);
   assert.equal((await github(read, "GET", `${repo}/git/ref/heads/jumpstart/refused`)).status, 404);
+});
+
+test("merge-pull-request merges its own one only after its checks", async () => {
+  const branch = "jumpstart/e2e-merge", text = `${new Date().toISOString()}\n`;
+  const merge = (number, commit) => invoke("changes", "merge-pull-request", { repository: REPO, number, commit });
+  await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // left by a run that was cut off
+  try {
+    const made = await invoke("changes", "open-pull-request", {
+      repository: REPO, branch, commit: await main(), title: "Test: merged by the dev copy", body: "github-access-app's tests opened this, and merge it.", files: [{ path: "e2e-merge.txt", content: text }],
+    });
+    assert.ok(made.body?.opened, made.error);
+    const { number, commit } = made.body;
+    assert.match((await merge(number, await main())).refused, /isn't the latest commit/);
+    assert.match((await merge(1, commit)).refused, /isn't a pull request this opened|closed|isn't the latest/);
+
+    // The test repo's own check takes a while to start and to pass.
+    let r = await merge(number, commit);
+    assert.equal(r.body?.merged, false, r.error ?? "it merged before anything had checked it");
+    for (const end = Date.now() + 180_000; r.body?.waiting && Date.now() < end; r = await merge(number, commit)) await new Promise((done) => setTimeout(done, 5_000));
+    assert.equal(r.body?.merged, true, r.error ?? r.body?.waiting);
+    const file = (await github(read, "GET", `${repo}/contents/e2e-merge.txt?ref=main`)).body;
+    assert.equal(Buffer.from(file.content, "base64").toString(), text);
+  } finally {
+    await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`);
+  }
 });
 
 test("tag-release tags main, never moves a release, and refuses a commit that isn't on main", async () => {

@@ -33,7 +33,8 @@ variable "functions" {
       partners One role each in another company's account, such as a service that keeps your
                repos up to date, with the external ID it uses for you. They share a role
                made for them, <name>-partner-role. Only open_pull_request takes them,
-               because it gives no token and can't merge.
+               because it gives no token and can't merge. Give merge_pull_request the
+               same partners to also let them merge what they opened there.
   EOT
   type = map(object({
     callers = optional(list(string), [])
@@ -46,8 +47,8 @@ variable "functions" {
   default = {}
 
   validation {
-    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "open_pull_request", "tag_release"], f)])
-    error_message = "functions takes read_settings, change_settings, open_pull_request and tag_release."
+    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "open_pull_request", "merge_pull_request", "tag_release"], f)])
+    error_message = "functions takes read_settings, change_settings, open_pull_request, merge_pull_request and tag_release."
   }
 
   validation {
@@ -57,8 +58,14 @@ variable "functions" {
   }
 
   validation {
-    condition     = alltrue([for f, v in var.functions : f == "open_pull_request" || length(v.partners) == 0])
-    error_message = "Only open_pull_request takes partners. The other functions give a token, or release."
+    condition     = alltrue([for f, v in var.functions : contains(["open_pull_request", "merge_pull_request"], f) || length(v.partners) == 0])
+    error_message = "Only open_pull_request and merge_pull_request take partners. The other functions give a token, or release."
+  }
+
+  validation {
+    # They share one role.
+    condition     = try(length(var.functions["merge_pull_request"].partners), 0) == 0 || try(jsonencode(var.functions["merge_pull_request"].partners) == jsonencode(var.functions["open_pull_request"].partners), false)
+    error_message = "merge_pull_request's partners must be the same as open_pull_request's, or none."
   }
 
   validation {

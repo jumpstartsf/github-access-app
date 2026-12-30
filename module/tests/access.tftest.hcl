@@ -144,9 +144,33 @@ run "partners_only_open_pull_requests" {
     error_message = "Only the partner's one role gets in, and only with the external ID for this company."
   }
   assert {
-    condition     = jsondecode(aws_iam_role_policy.partner[0].policy).Statement[*].Resource == [aws_lambda_alias.live["open_pull_request"].arn] && jsondecode(aws_iam_role_policy.partner[0].policy).Statement[0].Action == "lambda:InvokeFunction"
+    condition     = jsondecode(aws_iam_role_policy.partner[0].policy).Statement[*].Resource == [[aws_lambda_alias.live["open_pull_request"].arn]] && jsondecode(aws_iam_role_policy.partner[0].policy).Statement[0].Action == "lambda:InvokeFunction"
     error_message = "A partner calls the function that opens pull requests, and nothing else."
   }
+}
+
+run "a_partner_may_be_let_merge_too" {
+  variables {
+    functions = {
+      open_pull_request  = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] }
+      merge_pull_request = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] }
+    }
+  }
+  assert {
+    condition     = toset(jsondecode(aws_iam_role_policy.partner[0].policy).Statement[0].Resource) == toset([for f in ["open_pull_request", "merge_pull_request"] : aws_lambda_alias.live[f].arn])
+    error_message = "The partner's one role calls both functions, and nothing else."
+  }
+}
+
+run "nobody_merges_what_they_cant_open" {
+  command = plan
+  variables {
+    functions = {
+      open_pull_request  = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] }
+      merge_pull_request = { partners = [{ role_arn = "arn:aws:iam::888888888888:role/other-role", external_id = "partner-acme-0002" }] }
+    }
+  }
+  expect_failures = [var.functions]
 }
 
 run "partners_never_get_a_token" {

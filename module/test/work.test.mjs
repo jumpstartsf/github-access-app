@@ -13,7 +13,7 @@ beforeEach(() => {
   r = repo();
   main = r.commit({ [CONFIG]: "a: 1\n", [WORKFLOW]: PLAN("v1.0.0"), "old.txt": "x" });
   r.refs.set("heads/main", main);
-  w = world({ permissions: { contents: "write", pull_requests: "write", workflows: "write", members: "write" }, repo: r });
+  w = world({ permissions: { contents: "write", pull_requests: "write", workflows: "write", members: "write", actions: "read" }, repo: r });
 });
 const call = (name, event, env = {}) => run(event, { FUNCTION: name, ORG: "acme", APP_ID: "123", KEYS: "new", ...env }, w.options);
 const open = (more) => call("open_pull_request", { repository: "infra", branch: "jumpstart/updates", commit: main, title: "Update", body: "Why", files: [{ path: CONFIG, content: "a: 2\n" }], ...more });
@@ -143,6 +143,70 @@ test("the log says what it did, and never the token or the files", async () => {
   assert.match(w.logs[0], /"did":\{"number":1/);
   assert.match(w.logs[1], /"refused":".*isn't on main/);
   assert.doesNotMatch(w.logs.join(), /ghs_|contents of a/);
+});
+
+// ---- merge_pull_request
+
+const BOT = "acme-jumpstart[bot]";
+const merge = (more) => call("merge_pull_request", { repository: "infra", number: 1, commit: r.refs.get("heads/jumpstart/updates"), ...more });
+
+test("merges what it opened once every check has passed, and once", async () => {
+  await open();
+  r.posts = [];
+  assert.deepEqual(await merge(), { number: 1, url: "https://github.com/acme/infra/pull/1", merged: true });
+  assert.deepEqual(r.posts, ["PUT /pulls/1/merge"]);
+  assert.equal((await merge()).merged, true);
+  assert.equal(r.posts.length, 1);
+  spent();
+});
+
+test("waits for checks, and gets the newest main first", async () => {
+  await open();
+  r.posts = [];
+  for (const [runs, state, why] of [[[], "clean", /Nothing has checked/], [["completed", "queued"], "clean", /still running/], [["completed"], "unknown", /still working out/]]) {
+    Object.assign(r, { runs, state });
+    const { merged, waiting } = await merge();
+    assert.equal(merged, false);
+    assert.match(waiting, why);
+  }
+  nothing();
+  r.state = "behind";
+  assert.match((await merge()).waiting, /newest main first/);
+  assert.deepEqual(r.posts, ["PUT /pulls/1/update-branch"]);
+  spent();
+});
+
+test("merges nothing else", async () => {
+  const mine = r.commit({ x: "1" }, { on: [main] });
+  r.refs.set("heads/dan", mine);
+  r.pull({ head: "dan" }, "dan");
+  r.refs.set("heads/feature", r.commit({ x: "2" }, { on: [main], by: BOT }));
+  r.pull({ head: "feature" });
+  await open();
+  const latest = r.refs.get("heads/jumpstart/updates");
+  r.posts = [];
+  await assert.rejects(merge({ number: 1, commit: mine }), /isn't a pull request this opened/);
+  await assert.rejects(merge({ number: 9 }), /isn't a pull request this opened/);
+  await assert.rejects(merge({ number: 2, commit: r.refs.get("heads/feature") }), /isn't from a branch in jumpstart/);
+  await assert.rejects(merge({ number: 3, commit: main }), /isn't the latest commit/);
+  for (const [state, why] of [["dirty", /conflicts with main/], ["unstable", /a check failed/], ["blocked", /needs a review/]]) {
+    r.state = state;
+    await assert.rejects(merge({ number: 3 }), why);
+  }
+  r.state = "clean";
+  // Someone else's commit, also one that only claims to be the app's.
+  for (const more of [{}, { by: BOT, forged: true }]) {
+    r.refs.set("heads/jumpstart/updates", r.commit({ x: "3" }, { on: [latest], ...more }));
+    await assert.rejects(merge({ number: 3 }), /Someone else pushed/);
+  }
+  r.refs.set("heads/jumpstart/updates", latest);
+  r.pulls[2].draft = true;
+  await assert.rejects(merge({ number: 3 }), /is a draft/);
+  r.pulls[2].base.ref = "other";
+  r.pulls[2].draft = false;
+  await assert.rejects(merge({ number: 3 }), /isn't from a branch/);
+  nothing();
+  spent();
 });
 
 // ---- tag_release
