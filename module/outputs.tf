@@ -22,3 +22,13 @@ output "partner_role" {
   description = "The ARN of the role partners open pull requests with, or null without partners."
   value       = one(aws_iam_role.partner[*].arn)
 }
+
+output "app_id" {
+  description = "The app's ID: github.app_id, or the one the setup page saved. null while there is no app."
+  value       = local.app_id
+}
+
+output "setup_url" {
+  description = "Where an owner of the organization creates and installs the app. null without a setup page, and once there is an app."
+  value       = one([for u in aws_lambda_function_url.setup : u.function_url])
+}

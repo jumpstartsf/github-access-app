@@ -27,3 +27,9 @@ export const FUNCTIONS = {
   open_pull_request: { gives: "work", permissions: { contents: "write", pull_requests: "write", workflows: "write", members: "read" }, read: pullRequest.read, needs: pullRequest.permissions, work: pullRequest.work },
   tag_release: { gives: "work", permissions: { contents: "write", pull_requests: "read" }, read: release.read, needs: release.permissions, work: release.work },
 };
+
+/** What the one app asks for when it is created: the most any function needs. */
+export const APP_PERMISSIONS = Object.values(FUNCTIONS).reduce((all, { permissions }) => {
+  for (const [name, level] of Object.entries(permissions)) if (all[name] !== "write") all[name] = level;
+  return all;
+}, {});

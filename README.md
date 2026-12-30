@@ -4,7 +4,7 @@ One GitHub app per company, owned by that company, with its private key in the
 company's own AWS. Terraform plans, applies and other jobs each get only their part of
 what the app can do, for an hour at most.
 
-It is part of [Jumpstart](https://app.sundeepbath.com), and works without it.
+It is part of [Jumpstart](https://sundeepbath.com), and works without it.
 
 > **Status:** being built. It covers Terraform plans and applies, pull requests and release
 > tags. CI runners and monitoring come next.
@@ -40,7 +40,7 @@ functions sit in front of it, one per job:
 module "github_access" {
   source = "git::https://github.com/jumpstartsf/github-access-app.git//module?ref=v1.0.0" # an exact release
 
-  github = { org = "acme", app_id = 123456 }
+  github = { org = "acme" }
   functions = {
     read_settings     = { callers = ["terraform-plan-role"] }
     change_settings   = { callers = ["terraform-apply-role"] }
@@ -50,12 +50,31 @@ module "github_access" {
 }
 ```
 
+Then make the app and load its key. It takes two clicks, and no key file.
+
+### With the setup page
+
+1. **Apply the module.**
+2. **Open its `setup_url` output** as an owner of the organization. Click **Continue on GitHub**, then
+   **Create GitHub App**, then **Install**. The key goes from GitHub into KMS, and the page says when
+   everything works.
+3. **Apply again.** This removes the page. The app's ID is saved in the SSM parameter
+   `/<name>/app-id`, where the module finds it, and in its `app_id` output.
+
+The page's URL is public until that second apply. `setup_page = false` leaves the page out.
+[The setup page](docs/setup-page.md) says how it works, what keeps it safe, what to do when a setup stops
+halfway, and the fallback.
+
+### By hand
+
+The fallback, or for when you don't want a public page:
+
 1. **Create the app** in your organization's settings, with these permissions, and install
    it. Organization: Administration, Members and Custom repository roles. Repository:
    Administration, Contents, Environments and Variables. All read and write, and Actions
    read only. `open_pull_request` also needs Pull requests and Workflows, read and write, and
    `tag_release` needs Pull requests, read only. It needs no webhook.
-2. **Apply the module.** Leave `app_id` out if there is no app yet.
+2. **Apply the module** with `setup_page = false`.
 3. **Load the key.** Make a private key in the app's settings, upload the `.pem` file to
    [AWS CloudShell](https://console.aws.amazon.com/cloudshell/home) in the same account and
    region, and run:
@@ -64,6 +83,8 @@ module "github_access" {
    curl -fsSLO https://raw.githubusercontent.com/jumpstartsf/github-access-app/v1.0.0/setup/import-key.sh
    bash import-key.sh alias/aws-mgmt-github-access-1-kms
    ```
+
+4. **Set `app_id`** in `github` to the App ID on the app's settings page, and apply again.
 
 `callers` are IAM roles you have. `jobs` are GitHub Actions jobs, by the subject they sign in to AWS
 with: the module makes one role for them, `<name>-<function>-job-role`, which can call that function
@@ -138,7 +159,8 @@ pushed branch can start its own workflows.
   `<name>-<function>-errors-alarm` goes off when someone uninstalls the app, deletes its key
   or takes a permission away. The function's log says what to do. Name an SNS topic in
   `alarm_actions` to be told.
-- **Replacing the key** needs no pause: add a name to `keys` (`["1", "2"]`), load the new key
+- **Replacing the key** needs no pause, but does need a key file, because GitHub makes a new key only in
+  the app's settings: add a name to `keys` (`["1", "2"]`), load the new key
   into the new alias, then remove the old name and delete the old key on GitHub.
 - **A lost key** is no loss: make another in the app's settings.
 

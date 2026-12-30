@@ -2,6 +2,8 @@ mock_provider "aws" {
   mock_data "aws_caller_identity" { defaults = { account_id = "111122223333" } }
   mock_data "aws_partition" { defaults = { partition = "aws" } }
   mock_data "aws_region" { defaults = { region = "us-west-2" } }
+  mock_data "aws_ssm_parameters_by_path" { defaults = { names = [], values = [] } }
+  mock_resource "aws_lambda_function_url" { defaults = { function_url = "https://abc.lambda-url.us-west-2.on.aws/" } }
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::111122223333:role/mock" } }
   mock_resource "aws_kms_external_key" { defaults = { arn = "arn:aws:kms:us-west-2:111122223333:key/mock" } }
   mock_resource "aws_lambda_alias" { defaults = { arn = "arn:aws:lambda:us-west-2:111122223333:function:mock:live" } }
@@ -163,4 +165,67 @@ run "a_partner_needs_an_external_id" {
   command = plan
   variables { functions = { open_pull_request = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "acme" }] } } }
   expect_failures = [var.functions]
+}
+
+run "no_setup_page_when_turned_off" {
+  variables {
+    github     = { org = "acme" }
+    setup_page = false
+  }
+  assert {
+    condition     = length(aws_lambda_function_url.setup) == 0 && output.setup_url == null && output.app_id == null
+    error_message = "With setup_page off there is no public URL."
+  }
+}
+
+run "no_setup_page_with_an_app" {
+  assert {
+    condition     = length(aws_lambda_function_url.setup) == 0 && length(aws_cloudwatch_log_group.setup) == 0 && length(data.aws_ssm_parameters_by_path.app) == 0 && output.app_id == 123
+    error_message = "An app that is set by hand never gets a public URL."
+  }
+}
+
+run "setup_page_by_default" {
+  variables { github = { org = "acme" } }
+  assert {
+    condition     = output.setup_url == "https://abc.lambda-url.us-west-2.on.aws/" && aws_lambda_function.setup["page"].environment[0].variables.APP_PARAMETER == "/aws-mgmt-github-access/app-id"
+    error_message = "The page is there while there is no app."
+  }
+  assert {
+    condition = toset(flatten([for s in jsondecode(aws_iam_role_policy.setup["page"].policy).Statement : s.Action])) == toset([
+      "logs:CreateLogStream", "logs:PutLogEvents", "kms:DescribeKey", "kms:GetParametersForImport", "kms:ImportKeyMaterial", "ssm:PutParameter", "ssm:GetParameterHistory", "lambda:InvokeFunction",
+    ])
+    error_message = "The page loads the key and saves the ID. It can't sign."
+  }
+  assert {
+    condition     = !contains([for s in data.archive_file.code.source : s.filename], "setup.mjs")
+    error_message = "The other functions don't carry the page's code."
+  }
+}
+
+run "the_apply_after_setup" {
+  variables { github = { org = "acme" } }
+  override_data {
+    target = data.aws_ssm_parameters_by_path.app
+    values = { names = ["/aws-mgmt-github-access/app-id"], values = ["4242"] }
+  }
+  assert {
+    condition     = length(aws_lambda_function_url.setup) == 0 && length(aws_lambda_function.setup) == 0 && output.setup_url == null
+    error_message = "Once there is an app, the page goes."
+  }
+  assert {
+    condition     = output.app_id == 4242 && aws_lambda_function.this["read_settings"].environment[0].variables.APP_ID == "4242" && length(aws_cloudwatch_event_target.check) == 2
+    error_message = "The functions get the saved ID, and the hourly check starts."
+  }
+}
+
+run "no_setup_page_without_functions" {
+  variables {
+    github    = { org = "acme" }
+    functions = {}
+  }
+  assert {
+    condition     = output.setup_url == null
+    error_message = "The page needs a function to check the app with."
+  }
 }

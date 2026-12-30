@@ -4,8 +4,9 @@
 | --- | --- |
 | `module/` | What a company installs: the Terraform, and the functions' code in `src/` |
 | `setup/` | The script that loads the app's key into KMS |
-| `dev/` | Jumpstart's own dev copy |
+| `dev/` | Jumpstart's own dev copy, and in `setup-page/` one to try the setup page with |
 | `e2e/` | Tests of the dev copy, with the real GitHub and AWS |
+| `docs/` | [The setup page](docs/setup-page.md): how it works, and the fallback |
 
 ## Tests on your machine
 
@@ -32,6 +33,15 @@ GitHub and KMS are simulated in `module/test/world.mjs`. The signature is checke
    this repo holds no GitHub key.
 
 If a test fails, nothing is released until a later merge passes. The tests also run every night.
+
+The setup page (`setup.mjs`, `setup.tf`) needs a person's clicks, so a release tests it only with a
+simulated GitHub and KMS. After changing it, try it for real:
+
+1. Run [setup page](https://github.com/jumpstartsf/github-access-app/actions/workflows/setup-page.yml) with
+   `up`. It puts up a separate copy with no app, and its summary has the link.
+2. Open the link, click through, and install the app on `github-access-app-test` only.
+3. Run `up` again. It has to pass, and say that the page is gone.
+4. Run `down`, and delete the app in the organization's settings.
 
 ## Adding a function
 

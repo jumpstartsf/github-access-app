@@ -9,7 +9,7 @@
 import { FUNCTIONS } from "./functions.mjs";
 import { installationToken, request, revoke } from "./github.mjs";
 import { refuse, RefusedError } from "./input.mjs";
-import { NotReadyError, signer } from "./key.mjs";
+import { appId, NotReadyError, signer } from "./key.mjs";
 
 const list = (text) => (text ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -18,16 +18,18 @@ export function configuration(env) {
   const spec = FUNCTIONS[env.FUNCTION];
   if (!spec) throw new Error(`FUNCTION is ${env.FUNCTION}, which isn't one of ${Object.keys(FUNCTIONS).join(", ")}`);
   if (!env.ORG || !/^\d*$/.test(env.APP_ID ?? "") || !list(env.KEYS).length) throw new Error("ORG and KEYS have to be set, and APP_ID has to be a number");
-  return { name: env.FUNCTION, spec, org: env.ORG, appId: env.APP_ID, keys: list(env.KEYS), repositories: list(env.REPOSITORIES) };
+  return { name: env.FUNCTION, spec, org: env.ORG, appId: env.APP_ID, appParameter: env.APP_PARAMETER, keys: list(env.KEYS), repositories: list(env.REPOSITORIES) };
 }
 
-export async function run(event, env, { kms, wait = pause, log = console.log, ...options } = {}) {
+export async function run(event, env, { kms, readParameter, wait = pause, log = console.log, ...options } = {}) {
   const c = configuration(env);
   const note = (what) => log(JSON.stringify({ function: c.name, org: c.org, ...what }));
   const token = async (permissions = c.spec.permissions, repositories = c.repositories) => {
-    if (!c.appId) throw new NotReadyError("app", "This has no GitHub app yet: set github.app_id.");
+    // The setup page saves the ID there. The next apply puts it in APP_ID.
+    const id = c.appId || await appId(c.appParameter, readParameter);
+    if (!id) throw new NotReadyError("app", "This has no GitHub app yet: open the setup page, or set github.app_id.");
     return installationToken({
-      org: c.org, appId: c.appId, sign: await signer(c.keys, kms), permissions, repositories, wait, ...options,
+      org: c.org, appId: id, sign: await signer(c.keys, kms), permissions, repositories, wait, ...options,
     });
   };
 
