@@ -30,10 +30,18 @@ variable "functions" {
       jobs     GitHub Actions jobs, by the subject they sign in to AWS with, such as
                repo:acme/web:environment:release. They share a role made for them,
                <name>-<function>-job-role, and need GitHub's OIDC provider in this account.
+      partners One role each in another company's account, such as a service that keeps your
+               repos up to date, with the external ID it uses for you. They share a role
+               made for them, <name>-partner-role. Only open_pull_request takes them,
+               because it gives no token and can't merge.
   EOT
   type = map(object({
     callers = optional(list(string), [])
     jobs    = optional(list(string), [])
+    partners = optional(list(object({
+      role_arn    = string
+      external_id = string
+    })), [])
   }))
   default = {}
 
@@ -46,6 +54,19 @@ variable "functions" {
     # An environment or a branch, by its exact name. Never a pull request.
     condition     = alltrue(flatten([for f in values(var.functions) : [for j in f.jobs : can(regex("^repo:[^:*?]+:(environment:|ref:refs/heads/)[^*?]+$", j))]]))
     error_message = "Each of a function's jobs must be repo:<owner>/<repo>:environment:<name> or repo:<owner>/<repo>:ref:refs/heads/<branch>, without wildcards."
+  }
+
+  validation {
+    condition     = alltrue([for f, v in var.functions : f == "open_pull_request" || length(v.partners) == 0])
+    error_message = "Only open_pull_request takes partners. The other functions give a token, or release."
+  }
+
+  validation {
+    # A whole account, or a wildcard, would let in more than the one role.
+    condition = alltrue(flatten([for f in values(var.functions) : [for p in f.partners :
+      can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", p.role_arn)) && can(regex("^[A-Za-z0-9+=,.@:/-]{16,1000}$", p.external_id))
+    ]]))
+    error_message = "Each partner needs role_arn, the ARN of one IAM role, and an external_id of 16 or more letters, digits and +=,.@:/-."
   }
 }
 

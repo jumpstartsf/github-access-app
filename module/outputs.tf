@@ -17,3 +17,8 @@ output "job_roles" {
   description = "For each function with jobs, the ARN of the role they sign in to AWS with."
   value       = { for f, r in aws_iam_role.job : f => r.arn }
 }
+
+output "partner_role" {
+  description = "The ARN of the role partners open pull requests with, or null without partners."
+  value       = one(aws_iam_role.partner[*].arn)
+}
