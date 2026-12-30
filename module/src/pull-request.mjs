@@ -3,7 +3,7 @@
 import { kinds, refuse, take } from "./input.mjs";
 
 const WORKFLOW = /^\.github\/workflows\//i;
-const LABELS = { "High Priority": { color: "d93f0b", description: "Look at this first" }, Security: { color: "b60205", description: "Fixes a vulnerability" } };
+const LABELS = { "High Priority": { color: "d93f0b", description: "Look at this first" }, Security: { color: "b60205", description: "Fixes a vulnerability" }, "access-request": { color: "1d76db", description: "Gives someone access" } };
 
 const path = (v) => typeof v === "string" && v.length <= 400 && !/[\0\\]/.test(v) && v.split("/").every((part) => part && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
 const files = {
@@ -14,9 +14,11 @@ const files = {
 const branch = { ok: (v) => typeof v === "string" && v.length <= 200 && /^jumpstart(\/[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*)+$/.test(v) && !v.endsWith(".lock"), says: "a branch that starts with jumpstart/" };
 const labels = { ok: (v) => Array.isArray(v) && v.every((l) => Object.hasOwn(LABELS, l)), says: `some of ${Object.keys(LABELS).join(", ")}` };
 
+const teams = { ok: (v) => Array.isArray(v) && v.length <= 15 && v.every((t) => typeof t === "string" && /^[a-z0-9][a-z0-9_-]{0,99}$/.test(t)), says: "a list of up to 15 teams, by the names in their GitHub addresses" };
+
 /** With close, the number of a pull request of its own, it closes that one and body says why. */
 export const read = (event) => take(event, event?.close !== undefined ? { repository: kinds.repository, close: kinds.number, body: kinds.body } : {
-  repository: kinds.repository, branch, commit: kinds.commit, files, title: kinds.title, body: kinds.body, "labels?": labels, "replaces?": kinds.number,
+  repository: kinds.repository, branch, commit: kinds.commit, files, title: kinds.title, body: kinds.body, "labels?": labels, "review_teams?": teams, "replaces?": kinds.number,
 });
 
 /** A token changes workflow files only when this pull request does. */
@@ -80,9 +82,13 @@ export async function work(use, input) {
   for (const name of input.labels ?? []) await api("POST", "/labels", { name, ...LABELS[name] }).catch(or(422, null));
   if (input.labels?.length) await api("POST", `/issues/${pull.number}/labels`, { labels: input.labels });
 
+  // Asking for a review helps, and no pull request is worth less without it: a team may have no access to the repo.
+  const asked = open || !input.review_teams?.length ? undefined
+    : await api("POST", `/pulls/${pull.number}/requested_reviewers`, { team_reviewers: input.review_teams }).then(() => true, () => false);
+
   if (input.replaces && input.replaces !== pull.number) {
     const old = await api("GET", `/pulls/${input.replaces}`);
     if (old.state === "open" && old.user?.login === bot) await shut(use, old, `#${pull.number} has everything this one does, so this isn't needed.`);
   }
-  return { number: pull.number, url: pull.html_url, commit: sha, opened: !open };
+  return { number: pull.number, url: pull.html_url, commit: sha, opened: !open, ...(asked === undefined ? {} : { asked }) };
 }
