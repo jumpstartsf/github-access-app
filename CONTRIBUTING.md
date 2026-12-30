@@ -28,7 +28,8 @@ GitHub and KMS are simulated in `module/test/world.mjs`. The signature is checke
    to fail: a plan asking for admin, a caller signing by itself, a repo that is off limits.
 4. **Release:** only if all of that passed. The pull request's title sets the version: `feat:` is
    minor, `feat!:` major, anything else a patch. Title it `fix(security):` when it closes a
-   vulnerability that companies have.
+   vulnerability that companies have. Jumpstart's own copy of the service creates the tag, so
+   this repo holds no GitHub key.
 
 If a test fails, nothing is released until a later merge passes. The tests also run every night.
 
