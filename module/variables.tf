@@ -18,19 +18,34 @@ variable "name" {
 
   validation {
     # The longest name built from it, an IAM role's, may have 64 characters.
-    condition     = can(regex("^[a-z][a-z0-9-]{1,38}[a-z0-9]$", var.name))
-    error_message = "name must be 3 to 40 lowercase letters, digits and hyphens."
+    condition     = can(regex("^[a-z][a-z0-9-]{1,35}[a-z0-9]$", var.name))
+    error_message = "name must be 3 to 37 lowercase letters, digits and hyphens."
   }
 }
 
 variable "functions" {
-  description = "The functions to have, and for each the IAM roles in this account that may call it, by name."
-  type        = map(object({ callers = optional(list(string), []) }))
-  default     = {}
+  description = <<-EOT
+    The functions to have, and for each who may call it:
+      callers  IAM roles in this account, by name
+      jobs     GitHub Actions jobs, by the subject they sign in to AWS with, such as
+               repo:acme/web:environment:release. They share a role made for them,
+               <name>-<function>-job-role, and need GitHub's OIDC provider in this account.
+  EOT
+  type = map(object({
+    callers = optional(list(string), [])
+    jobs    = optional(list(string), [])
+  }))
+  default = {}
 
   validation {
     condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "open_pull_request", "tag_release"], f)])
     error_message = "functions takes read_settings, change_settings, open_pull_request and tag_release."
+  }
+
+  validation {
+    # An environment or a branch, by its exact name. Never a pull request.
+    condition     = alltrue(flatten([for f in values(var.functions) : [for j in f.jobs : can(regex("^repo:[^:*?]+:(environment:|ref:refs/heads/)[^*?]+$", j))]]))
+    error_message = "Each of a function's jobs must be repo:<owner>/<repo>:environment:<name> or repo:<owner>/<repo>:ref:refs/heads/<branch>, without wildcards."
   }
 }
 

@@ -45,7 +45,7 @@ module "github_access" {
     read_settings     = { callers = ["terraform-plan-role"] }
     change_settings   = { callers = ["terraform-apply-role"] }
     open_pull_request = { callers = ["upkeep-role"] }  # leave out what you don't use
-    tag_release       = { callers = ["release-role"] }
+    tag_release       = { jobs = ["repo:acme/web:environment:release"] }
   }
 }
 ```
@@ -64,6 +64,11 @@ module "github_access" {
    curl -fsSLO https://raw.githubusercontent.com/jumpstartsf/github-access-app/v1.0.0/setup/import-key.sh
    bash import-key.sh alias/aws-mgmt-github-access-1-kms
    ```
+
+`callers` are IAM roles you have. `jobs` are GitHub Actions jobs, by the subject they sign in to AWS
+with: the module makes one role for them, `<name>-<function>-job-role`, which can call that function
+and nothing else. It needs GitHub's OIDC provider in the account. Let an environment in, as here, and
+have it deploy from `main` only.
 
 A job then gets a token with:
 
