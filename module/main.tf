@@ -17,18 +17,21 @@ locals {
   region     = data.aws_region.current.region
 
   descriptions = {
-    read_settings     = "Gives a token that reads the organization's settings and repos, for Terraform plans."
-    change_settings   = "Gives a token that changes the organization's settings and repos, for Terraform applies."
-    open_pull_request = "Opens a pull request on a jumpstart/ branch, updates it, or closes it. Gives no token, and can't merge."
-    tag_release       = "Tags and publishes a release of a commit on main, or of an approved hotfix. Gives no token."
+    read_settings      = "Gives a token that reads the organization's settings and repos, for Terraform plans."
+    change_settings    = "Gives a token that changes the organization's settings and repos, for Terraform applies."
+    open_pull_request  = "Opens a pull request on a jumpstart/ branch, updates it, or closes it. Gives no token, and can't merge."
+    merge_pull_request = "Merges a pull request that open_pull_request opened, once every check has passed."
+    tag_release        = "Tags and publishes a release of a commit on main, or of an approved hotfix. Gives no token."
   }
   slugs = { for f in keys(var.functions) : f => replace(f, "_", "-") }
 
   callers = { for c in flatten([
     for f, v in var.functions : [for role in v.callers : { function = f, role = role }]
   ]) : "${c.function}/${c.role}" => c }
-  jobs     = { for f, v in var.functions : f => v.jobs if length(v.jobs) > 0 }
-  partners = try(var.functions["open_pull_request"].partners, [])
+  jobs = { for f, v in var.functions : f => v.jobs if length(v.jobs) > 0 }
+  # merge_pull_request's partners are the same ones (variables.tf).
+  partners          = try(var.functions["open_pull_request"].partners, [])
+  partner_functions = [for f, v in var.functions : f if length(v.partners) > 0]
 
   # The setup page saves the app's ID in this parameter. Terraform only looks.
   # AWS keeps names that start with aws for itself, and var.name often does.
@@ -280,7 +283,7 @@ resource "aws_iam_role_policy" "job" {
 resource "aws_iam_role" "partner" {
   count                = length(local.partners) > 0 ? 1 : 0
   name                 = "${var.name}-partner-role"
-  description          = "Partners open pull requests through the GitHub access app with it, and can do nothing else."
+  description          = "Partners open pull requests through the GitHub access app with it${contains(local.partner_functions, "merge_pull_request") ? ", merge those that passed every check," : ","} and can do nothing else."
   max_session_duration = 3600
   permissions_boundary = var.permissions_boundary
   tags                 = var.tags
@@ -304,7 +307,7 @@ resource "aws_iam_role_policy" "partner" {
     Statement = [{
       Effect   = "Allow"
       Action   = "lambda:InvokeFunction"
-      Resource = aws_lambda_alias.live["open_pull_request"].arn
+      Resource = [for f in local.partner_functions : aws_lambda_alias.live[f].arn]
     }]
   })
 }

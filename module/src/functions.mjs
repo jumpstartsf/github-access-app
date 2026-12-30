@@ -1,6 +1,7 @@
 // What each function may ask GitHub for. This is the whole list: a caller picks a
 // function, and AWS decides which ones it may call. Nothing in a request can add
 // a permission.
+import * as merge from "./merge.mjs";
 import * as pullRequest from "./pull-request.mjs";
 import * as release from "./release.mjs";
 
@@ -25,6 +26,8 @@ export const FUNCTIONS = {
   // These do the work themselves, and give no token. permissions is the most one
   // request can use: each gets a token for one repo, with what it needs.
   open_pull_request: { gives: "work", permissions: { contents: "write", pull_requests: "write", workflows: "write", members: "read" }, read: pullRequest.read, needs: pullRequest.permissions, work: pullRequest.work },
+  // Merges only what open_pull_request opened, once every check passed.
+  merge_pull_request: { gives: "work", permissions: merge.permissions(), read: merge.read, needs: merge.permissions, work: merge.work },
   tag_release: { gives: "work", permissions: { contents: "write", pull_requests: "read" }, read: release.read, needs: release.permissions, work: release.work },
 };
 
