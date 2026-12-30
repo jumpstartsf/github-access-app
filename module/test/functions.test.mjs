@@ -162,3 +162,45 @@ test("a webhook goes to a Lambda function, and nowhere else", async () => {
   assert.equal(w.requests.length, 0);
   assert.deepEqual(await run({ check: true }, env("set_webhook"), w.options), { ok: true });
 });
+
+// ---- request_access
+
+const BODY = "Filed for ana@acme.com\n\n```yaml access-request\nrequest_id: AR-1\n```\n";
+function portal(over = {}) {
+  const r = { issues: [], reviews: {}, config: "client: { name: Acme }\n", asked: [], ...over };
+  r.name = "infra";
+  r.answer = (method, path, body, permissions) => {
+    r.asked.push([`${method} ${path.split("?")[0]}`, permissions]);
+    if (method === "GET" && path === "/contents/infra/jumpstart.yaml") return [200, { content: Buffer.from(r.config).toString("base64") }];
+    if (method === "GET" && path.startsWith("/issues?labels=access-request&state=all")) return [200, r.issues];
+    if (method === "GET" && /^\/pulls\/\d+\/reviews/.test(path)) return [200, r.reviews[path.split("/")[2]] ?? []];
+    if (method === "POST" && path === "/issues") { r.issues.unshift({ number: 9, html_url: "https://github.com/acme/infra/issues/9", state: "open", created_at: "2026-12-30T12:00:00Z", comments: 0, ...body }); return [201, r.issues[0]]; }
+    return [404, { message: "Not Found" }];
+  };
+  const w = world({ permissions: FUNCTIONS.request_access.permissions, repo: r });
+  return { r, w, ask: (what) => run({ repository: "infra", ...what }, env("request_access"), w.options) };
+}
+
+test("files a request with the label its workflow starts on, and only a request", async () => {
+  const { r, w, ask } = portal();
+  assert.deepEqual(await ask({ title: "Access request", body: BODY }), { number: 9, url: "https://github.com/acme/infra/issues/9" });
+  assert.deepEqual(r.issues[0].labels, ["access-request"]);
+  assert.deepEqual(r.asked[0][1], { metadata: "read", issues: "write" });
+  await assert.rejects(ask({ title: "Hello", body: "Buy this" }), /must have one/);
+  await assert.rejects(ask({ title: "Two", body: BODY + BODY }), /must have one/);
+  await assert.rejects(ask({ title: "Mine", body: BODY, labels: ["x"] }), /doesn't take labels/);
+  assert.equal(r.issues.length, 1);
+  assert.equal(w.tokens.size, 0);
+});
+
+test("reads the config and the requests, with a token for each, and logs neither", async () => {
+  const pull = (number, more) => ({ number, html_url: `https://github.com/acme/infra/pull/${number}`, state: "open", body: "Access request AR-1, from #1", created_at: "2026-12-30T12:00:00Z", comments: 0, pull_request: { merged_at: null }, ...more });
+  const { r, w, ask } = portal({ issues: [pull(3), pull(2), pull(4, { state: "closed", pull_request: { merged_at: "2026-12-30T13:00:00Z" } }), { ...pull(1), pull_request: undefined, body: null }], reviews: { 2: [{ state: "COMMENTED" }, { state: "APPROVED" }] } });
+  assert.deepEqual(await ask({ config: "infra/jumpstart.yaml" }), { config: r.config });
+  const { requests } = await ask({ list: "requests" });
+  assert.deepEqual(requests.map((i) => [i.number, i.pull_request]), [[3, { merged_at: null, approved: false }], [2, { merged_at: null, approved: true }], [4, { merged_at: "2026-12-30T13:00:00Z", approved: false }], [1, undefined]]);
+  assert.ok(r.asked.every(([, permissions]) => !Object.values(permissions).includes("write")));
+  assert.doesNotMatch(w.logs.join(), /Acme|AR-1/);
+  for (const config of ["infra/main.tf", "../jumpstart.yaml", "a/../jumpstart.yaml", "/jumpstart.yaml", "infra/jumpstart.yaml?ref=x"]) await assert.rejects(ask({ config }), /config must be/);
+  await assert.rejects(ask({ config: "other/jumpstart.yaml" }), /There is no other\/jumpstart.yaml here/);
+});

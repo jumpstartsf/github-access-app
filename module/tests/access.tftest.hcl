@@ -309,17 +309,45 @@ run "a_machine_signs_in_with_its_own_certificate" {
     error_message = "AWS trusts the certificate, written the way it takes one."
   }
   assert {
-    condition     = jsondecode(aws_iam_role.machine[0].assume_role_policy).Statement[0].Condition.ArnEquals["aws:SourceArn"] == ["arn:aws:rolesanywhere:us-west-2:111122223333:trust-anchor/mock"]
+    condition     = jsondecode(aws_iam_role.machine["manage_runners"].assume_role_policy).Statement[0].Condition.ArnEquals["aws:SourceArn"] == ["arn:aws:rolesanywhere:us-west-2:111122223333:trust-anchor/mock"]
     error_message = "Only the machines on the list get the role, and no other certificate in this account."
   }
   assert {
-    condition     = jsondecode(aws_iam_role_policy.machine[0].policy).Statement == [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_alias.live["manage_runners"].arn }]
+    condition     = jsondecode(aws_iam_role_policy.machine["manage_runners"].policy).Statement == [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_alias.live["manage_runners"].arn }]
     error_message = "The role calls one function and does nothing else."
   }
   assert {
     condition     = length(split(",", output.machines["desktop"])) == 5
     error_message = "The output is what clients/machine.py takes."
   }
+}
+
+run "each_function_has_its_own_machines" {
+  variables {
+    functions = {
+      manage_runners = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } }
+      request_access = { machines = { portal = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } }
+    }
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.machine["request_access"].policy).Statement == [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_alias.live["request_access"].arn }] && aws_iam_role.machine["request_access"].name == "aws-mgmt-github-access-page-role"
+    error_message = "A page for access requests can't get a runner's token."
+  }
+  assert {
+    condition     = endswith(output.machines["portal"], aws_lambda_function.this["request_access"].function_name) && endswith(output.machines["desktop"], aws_lambda_function.this["manage_runners"].function_name)
+    error_message = "Each machine is told its own function."
+  }
+}
+
+run "a_machine_has_one_function" {
+  command = plan
+  variables {
+    functions = {
+      manage_runners = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } }
+      request_access = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } }
+    }
+  }
+  expect_failures = [var.functions]
 }
 
 run "no_machines" {

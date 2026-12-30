@@ -83,7 +83,7 @@ async function work(c, token, note, event, options) {
     // What to take in place of an answer GitHub gives for a normal reason.
     const or = (status, value) => (e) => { if (e.status === status) return value; throw e; };
     const result = await c.spec.work({ api, or, org: c.org, repository, bot: made.bot }, input);
-    note({ did: result, repository });
+    note({ did: c.spec.logged?.(result) ?? result, repository });
     return result;
   } catch (e) {
     note({ [e instanceof RefusedError ? "refused" : "failed"]: e.message, repository: input?.repository });

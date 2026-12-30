@@ -50,6 +50,7 @@ module "access" {
     move_waiting_jobs  = { callers = ["aws-dev-github-access-test-monitor-role"] }
     read_security      = { callers = ["aws-dev-github-access-test-siem-role"] }
     set_webhook        = { callers = ["aws-dev-github-access-test-siem-role"] }
+    request_access     = { callers = ["aws-dev-github-access-test-portal-role"] }
     tag_release        = { callers = ["aws-dev-github-access-test-release-role"] }
   }
   only_repositories    = ["github-access-app-test"]

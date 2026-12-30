@@ -1,6 +1,7 @@
 // What each function may ask GitHub for. This is the whole list: a caller picks a
 // function, and AWS decides which ones it may call. Nothing in a request can add
 // a permission.
+import * as accessRequest from "./access-request.mjs";
 import * as fallback from "./fallback.mjs";
 import * as merge from "./merge.mjs";
 import * as pullRequest from "./pull-request.mjs";
@@ -42,6 +43,8 @@ export const FUNCTIONS = {
   // Runs a waiting run's jobs on GitHub's runners, through the repo's own workflow.
   move_waiting_jobs: { gives: "work", permissions: fallback.permissions(), read: fallback.read, needs: fallback.permissions, work: fallback.work },
   tag_release: { gives: "work", permissions: { contents: "write", pull_requests: "read" }, read: release.read, needs: release.permissions, work: release.work },
+  // A page where people ask for access: files the request, and reads what it needs to show.
+  request_access: { gives: "work", permissions: { contents: "read", issues: "write", pull_requests: "read" }, read: accessRequest.read, needs: accessRequest.permissions, work: accessRequest.work, logged: accessRequest.logged },
   // Points the app's webhook at the SIEM's receiver. It uses no permission: only the app itself may.
   set_webhook: { gives: "work", as: "app", permissions: {}, read: webhook.read, work: webhook.work },
 };

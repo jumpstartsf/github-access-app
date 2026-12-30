@@ -26,6 +26,7 @@ locals {
     set_webhook        = "Points the app's webhook at a SIEM's receiver. Gives nothing back."
     open_pull_request  = "Opens a pull request on a jumpstart/ branch, updates it, or closes it. Gives no token, and can't merge."
     merge_pull_request = "Merges a pull request that open_pull_request opened, once every check has passed."
+    request_access     = "Files a request for access as an issue, and reads the config and requests that a page for them shows. Gives no token, and no access."
     tag_release        = "Tags and publishes a release of a commit on main, or of an approved hotfix. Gives no token."
   }
   slugs = { for f in keys(var.functions) : f => replace(f, "_", "-") }
@@ -40,7 +41,9 @@ locals {
   # Both of its functions have the same ones.
   siem           = try([for v in values(var.functions) : v.accounts if length(v.accounts) > 0][0], [])
   siem_functions = [for f, v in var.functions : f if length(v.accounts) > 0]
-  machines       = try(var.functions["manage_runners"].machines, {})
+  # Each machine calls one function.
+  machines          = merge([for f, v in var.functions : { for name, certificate in v.machines : name => { function = f, certificate = certificate } }]...)
+  machine_functions = { for f, v in var.functions : f => { manage_runners = "machine", request_access = "page" }[f] if length(v.machines) > 0 }
 
   # The setup page saves the app's ID in this parameter. Terraform only looks.
   # AWS keeps names that start with aws for itself, and var.name often does.
@@ -368,15 +371,15 @@ resource "aws_rolesanywhere_trust_anchor" "machine" {
   source {
     source_type = "CERTIFICATE_BUNDLE"
     source_data {
-      x509_certificate_data = join("\n", concat(["-----BEGIN CERTIFICATE-----"], regexall(".{1,64}", each.value), ["-----END CERTIFICATE-----", ""]))
+      x509_certificate_data = join("\n", concat(["-----BEGIN CERTIFICATE-----"], regexall(".{1,64}", each.value.certificate), ["-----END CERTIFICATE-----", ""]))
     }
   }
 }
 
 resource "aws_iam_role" "machine" {
-  count                = length(local.machines) > 0 ? 1 : 0
-  name                 = "${var.name}-machine-role"
-  description          = "Machines that run GitHub Actions jobs get their runner token from the GitHub access app with it, and can do nothing else."
+  for_each             = local.machine_functions
+  name                 = "${var.name}-${each.value}-role"
+  description          = "Machines outside AWS call the GitHub access app's ${local.slugs[each.key]} function with it, and can do nothing else."
   max_session_duration = 3600
   permissions_boundary = var.permissions_boundary
   tags                 = var.tags
@@ -387,7 +390,7 @@ resource "aws_iam_role" "machine" {
       Principal = { Service = "rolesanywhere.amazonaws.com" }
       Action    = ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"]
       Condition = {
-        ArnEquals    = { "aws:SourceArn" = [for a in aws_rolesanywhere_trust_anchor.machine : a.arn] }
+        ArnEquals    = { "aws:SourceArn" = [for name, a in aws_rolesanywhere_trust_anchor.machine : a.arn if local.machines[name].function == each.key] }
         StringEquals = { "aws:SourceAccount" = local.account_id }
       }
     }]
@@ -395,24 +398,24 @@ resource "aws_iam_role" "machine" {
 }
 
 resource "aws_iam_role_policy" "machine" {
-  count = length(aws_iam_role.machine)
-  name  = "call"
-  role  = aws_iam_role.machine[0].id
+  for_each = aws_iam_role.machine
+  name     = "call"
+  role     = each.value.id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
       Action   = "lambda:InvokeFunction"
-      Resource = aws_lambda_alias.live["manage_runners"].arn
+      Resource = aws_lambda_alias.live[each.key].arn
     }]
   })
 }
 
 resource "aws_rolesanywhere_profile" "machine" {
-  count            = length(aws_iam_role.machine)
-  name             = "${var.name}-machines"
+  for_each         = aws_iam_role.machine
+  name             = "${var.name}-${local.machine_functions[each.key]}s"
   enabled          = true
-  role_arns        = [aws_iam_role.machine[0].arn]
+  role_arns        = [each.value.arn]
   duration_seconds = 900
   tags             = var.tags
 }

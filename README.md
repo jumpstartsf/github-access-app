@@ -7,7 +7,7 @@ what the app can do, for an hour at most.
 It is part of [Jumpstart](https://sundeepbath.com), and works without it.
 
 > **Status:** being built. It covers Terraform plans and applies, pull requests and release
-> tags, self-hosted runners, monitoring and security logs. Access requests come next.
+> tags, self-hosted runners, monitoring, security logs and access requests.
 
 ## Why
 
@@ -27,6 +27,7 @@ functions sit in front of it, one per job:
 | `move_waiting_jobs` | No token. It asks a repo's own workflow to run a waiting run's jobs on GitHub's runners | The same service |
 | `read_security` | A token that reads who is in the organization, its apps, and how its repos are protected. No code | A SIEM |
 | `set_webhook` | No token. It points the app's webhook at your own receiver | The same SIEM |
+| `request_access` | No token. It files a request for access as an issue, and reads what a page for them shows | The page where people ask for access |
 | `open_pull_request` | No token. It opens the pull request, updates it or closes it | Bots that keep a repo up to date |
 | `merge_pull_request` | No token. It merges a pull request `open_pull_request` opened, once every check has passed | Repos that take updates without a person. Leave it out where a person should merge |
 | `tag_release` | No token. It tags the release and publishes it | The workflow that releases |
@@ -35,7 +36,7 @@ functions sit in front of it, one per job:
   `lambda:InvokeFunction` on one function.
 - **A request can't ask for more.** Each function's permissions are fixed in
   [`functions.mjs`](module/src/functions.mjs), and one that gives a token takes no settings at all.
-- **Five do the work themselves,** so no token that writes code leaves AWS for them. [What they
+- **Six do the work themselves,** so no token that writes code leaves AWS for them. [What they
   refuse](#what-the-ones-without-a-token-refuse) is more than GitHub's permissions can say.
 - **Everything is on record.** The function's log has each token's time and permissions, and each
   pull request and tag. Never a token, or what is in a file.
@@ -81,7 +82,7 @@ The fallback, or for when you don't want a public page:
    read only. `read_activity` adds nothing but Pull requests and the organization's Self-hosted runners, read only,
    and `move_waiting_jobs` needs Deployments, read and write. `open_pull_request` and `merge_pull_request` also need Pull requests and Workflows, read and write, and
    `tag_release` needs Pull requests, read only. `manage_runners` needs the organization's Self-hosted
-   runners, read and write. `read_security` adds nothing. `set_webhook` needs the webhook on, with any URL and
+   runners, read and write. `read_security` adds nothing, and `request_access` needs Issues, read and write. `set_webhook` needs the webhook on, with any URL and
    the events Member, Membership, Organization, Repository, Repository ruleset, Branch protection rule, Team
    and Deploy key. Without it, turn the webhook off.
 2. **Apply the module** with `setup_page = false`.
@@ -121,8 +122,9 @@ else. It never gets your key. Take a line out and that access is gone. Four func
 logs. They share a role made for them, `<name>-siem-role`, and take it on to call. Only `read_security` and
 `set_webhook` take them.
 
-`machines` are computers outside AWS, such as an office PC that runs GitHub Actions jobs. Only
-`manage_runners` takes them. See [A machine outside AWS](#a-machine-outside-aws).
+`machines` are computers outside AWS, such as an office PC that runs GitHub Actions jobs, or the server of
+your access page. Only `manage_runners` and `request_access` take them, and each lets its own machines call it and
+nothing else. See [A machine outside AWS](#a-machine-outside-aws).
 
 A job then gets a token with:
 
@@ -172,6 +174,14 @@ false when the run is over or has moved already.
 | `hotfix`, `message` | Optional: the number of the hotfix's pull request, and a message for the tag |
 | `move_major` | Optional: `true` also moves `v1` to this release |
 
+| `request_access` | |
+| --- | --- |
+| `repository`, `title`, `body` | Files the issue, with the label `access-request`. `body` has one <code>```yaml access-request</code> block, for [the workflow](https://github.com/jumpstartsf/reusable-workflows/blob/main/docs/workflows.md#access-requestyml) that reads it |
+| `repository`, `config` | Or the path of a `jumpstart.yaml`: the answer has its text |
+| `repository`, `list` | Or `"requests"`: the answer has the newest 100 `access-request` issues and pull requests, and whether an open one is approved |
+
+It believes the page about who is asking, so the page has to check that.
+
 | `set_webhook` | |
 | --- | --- |
 | `url` | The URL of a Lambda function of yours |
@@ -189,7 +199,7 @@ worked, so that a refusal never sets off the alarm. A real failure is an error o
 
 A machine signs in to AWS with a certificate, through [IAM Roles
 Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html). It holds no AWS key and
-no GitHub key. All it can do is call `manage_runners`.
+no GitHub key. All it can do is call the one function that lists it.
 
 1. **On the machine**, with Python 3 and OpenSSL, make its key. The key stays there. The command prints a
    certificate, one line that isn't a secret:
@@ -228,6 +238,9 @@ passed. GitHub's rules for the default branch still hold, so where that branch n
 
 **`move_waiting_jobs`** can't start any other workflow. It makes a deployment record that is always the same
 but for the run's number, and the workflow checks again that no job is running before it moves the run.
+
+**`request_access`** opens no other kind of issue, and reads no file but a `jumpstart.yaml`. It gives no access: a
+pull request does, once the people your policy names approve it.
 
 **`set_webhook`** takes only the address of a Lambda function, and can't choose the events. The answer never has the
 secret in it.

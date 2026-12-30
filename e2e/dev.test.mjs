@@ -73,12 +73,12 @@ test("AWS refuses a function to anyone but its own caller", async () => {
   assert.ok((await invoke("release", "open-pull-request")).denied);
   assert.ok((await invoke("release", "merge-pull-request")).denied);
   for (const name of ["read-settings", "change-settings", "open-pull-request", "merge-pull-request", "tag-release"]) assert.ok((await invoke("monitor", name)).denied, name);
-  for (const name of ["read-activity", "move-waiting-jobs", "read-security", "set-webhook"]) assert.ok((await invoke("plan", name)).denied, name);
-  for (const name of ["read-settings", "read-activity", "open-pull-request"]) assert.ok((await invoke("siem", name)).denied, name);
+  for (const name of ["read-activity", "move-waiting-jobs", "read-security", "set-webhook", "request-access"]) assert.ok((await invoke("plan", name)).denied, name);
+  for (const name of ["read-settings", "read-activity", "open-pull-request"]) for (const role of ["siem", "portal"]) assert.ok((await invoke(role, name)).denied, `${role} ${name}`);
 });
 
 test("a caller can't sign with the key itself", async () => {
-  for (const role of ["plan", "apply", "changes", "release", "monitor", "siem"]) {
+  for (const role of ["plan", "apply", "changes", "release", "monitor", "siem", "portal"]) {
     const r = await aws(role, "kms", "sign", "--region", process.env.AWS_REGION, "--key-id", "alias/aws-dev-github-access-1-kms", "--message", "eA==", "--signing-algorithm", "RSASSA_PKCS1_V1_5_SHA_256");
     assert.ok(!r.ok && /AccessDenied/.test(r.out), r.out);
   }
@@ -95,7 +95,7 @@ test("a machine outside AWS gets a token that has runners, and nothing else", as
   } finally {
     await github(token, "DELETE", "/installation/token");
   }
-  for (const role of ["plan", "apply", "changes", "release", "machine", "monitor", "siem"]) assert.ok((await invoke(role, "manage-runners")).denied, `${role} can ask for one too`);
+  for (const role of ["plan", "apply", "changes", "release", "machine", "monitor", "siem", "portal"]) assert.ok((await invoke(role, "manage-runners")).denied, `${role} can ask for one too`);
 });
 
 test("a caller can't ask for more", async () => {
@@ -203,6 +203,22 @@ test("read-security sees owners, apps and rules, and no code", async () => {
   } finally {
     await github(token, "DELETE", "/installation/token");
   }
+});
+
+// The test repo's access-request.yml closes the request again.
+test("request-access files a request that starts the repo's workflow, and reads it back", async () => {
+  const ask = (what) => invoke("portal", "request-access", { repository: REPO, ...what });
+  const id = `AR-${Date.now()}`, body = `Filed by github-access-app's tests.\n\n\`\`\`yaml access-request\nrequest_id: ${id}\n\`\`\``;
+  const made = await ask({ title: "Test: a request for access", body });
+  assert.ok(made.body?.number, made.error);
+  const look = async () => (await ask({ list: "requests" })).body.requests.find((r) => r.number === made.body.number);
+  assert.match((await look()).body, new RegExp(id));
+  let found;
+  for (const end = Date.now() + 90_000; Date.now() < end && found?.state !== "closed"; await new Promise((done) => setTimeout(done, 5_000))) found = await look();
+  assert.equal(found.state, "closed", "the workflow didn't start");
+  assert.match((await ask({ config: "infra/jumpstart.yaml" })).body?.config, /github-access-app-test/);
+  assert.match((await ask({ title: "Hello", body: "Not a request" })).refused, /must have one/);
+  assert.match((await ask({ repository: OFF_LIMITS, list: "requests" })).refused, /isn't allowed to work on/);
 });
 
 // The dev app's webhook is off, so nothing goes to these addresses, which nobody has.

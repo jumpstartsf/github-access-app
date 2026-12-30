@@ -41,7 +41,8 @@ variable "functions" {
                read_security and set_webhook take them.
       machines Machines outside AWS, by name, each with the certificate it printed when
                clients/machine.py made its key. They sign in with it (IAM Roles Anywhere) and
-               share a role made for them, <name>-machine-role. Only manage_runners takes them.
+               share a role made for that function: <name>-machine-role for manage_runners, and
+               <name>-page-role for request_access. Only those two take them. A name is for one machine.
   EOT
   type = map(object({
     callers = optional(list(string), [])
@@ -56,8 +57,8 @@ variable "functions" {
   default = {}
 
   validation {
-    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "manage_runners", "read_activity", "read_security", "open_pull_request", "merge_pull_request", "move_waiting_jobs", "tag_release", "set_webhook"], f)])
-    error_message = "functions takes read_settings, change_settings, manage_runners, read_activity, open_pull_request, read_security, merge_pull_request, move_waiting_jobs, tag_release and set_webhook."
+    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "manage_runners", "read_activity", "read_security", "open_pull_request", "merge_pull_request", "move_waiting_jobs", "request_access", "tag_release", "set_webhook"], f)])
+    error_message = "functions takes read_settings, change_settings, manage_runners, read_activity, open_pull_request, read_security, merge_pull_request, move_waiting_jobs, request_access, tag_release and set_webhook."
   }
 
   validation {
@@ -107,8 +108,13 @@ variable "functions" {
   }
 
   validation {
-    condition     = alltrue([for f, v in var.functions : f == "manage_runners" || length(v.machines) == 0])
-    error_message = "Only manage_runners takes machines."
+    condition     = alltrue([for f, v in var.functions : contains(["manage_runners", "request_access"], f) || length(v.machines) == 0])
+    error_message = "Only manage_runners and request_access take machines."
+  }
+
+  validation {
+    condition     = length(distinct(flatten([for v in values(var.functions) : keys(v.machines)]))) == length(flatten([for v in values(var.functions) : keys(v.machines)]))
+    error_message = "Each machine calls one function, so its name is in one place only."
   }
 
   validation {

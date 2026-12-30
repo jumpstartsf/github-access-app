@@ -41,6 +41,6 @@ output "setup_url" {
 output "machines" {
   description = "For each machine, the settings it signs in with (clients/machine.py). None of it is secret."
   value = { for name, a in aws_rolesanywhere_trust_anchor.machine : name => join(",", [
-    local.region, a.arn, aws_rolesanywhere_profile.machine[0].arn, aws_iam_role.machine[0].arn, aws_lambda_function.this["manage_runners"].function_name,
+    local.region, a.arn, aws_rolesanywhere_profile.machine[local.machines[name].function].arn, aws_iam_role.machine[local.machines[name].function].arn, aws_lambda_function.this[local.machines[name].function].function_name,
   ]) }
 }
