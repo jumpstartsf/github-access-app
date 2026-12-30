@@ -188,7 +188,7 @@ run "no_setup_page_with_an_app" {
 run "setup_page_by_default" {
   variables { github = { org = "acme" } }
   assert {
-    condition     = output.setup_url == "https://abc.lambda-url.us-west-2.on.aws/" && aws_lambda_function.setup["page"].environment[0].variables.APP_PARAMETER == "/aws-mgmt-github-access/app-id"
+    condition     = output.setup_url == "https://abc.lambda-url.us-west-2.on.aws/" && aws_lambda_function.setup["page"].environment[0].variables.APP_PARAMETER == "/github-access/aws-mgmt-github-access/app-id"
     error_message = "The page is there while there is no app."
   }
   assert {
@@ -207,7 +207,7 @@ run "the_apply_after_setup" {
   variables { github = { org = "acme" } }
   override_data {
     target = data.aws_ssm_parameters_by_path.app
-    values = { names = ["/aws-mgmt-github-access/app-id"], values = ["4242"] }
+    values = { names = ["/github-access/aws-mgmt-github-access/app-id"], values = ["4242"] }
   }
   assert {
     condition     = length(aws_lambda_function_url.setup) == 0 && length(aws_lambda_function.setup) == 0 && output.setup_url == null

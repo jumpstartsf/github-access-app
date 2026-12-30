@@ -31,8 +31,9 @@ locals {
   partners = try(var.functions["open_pull_request"].partners, [])
 
   # The setup page saves the app's ID in this parameter. Terraform only looks.
+  # AWS keeps names that start with aws for itself, and var.name often does.
   look_up_app       = var.github.app_id == null
-  app_parameter     = "/${var.name}/app-id"
+  app_parameter     = "/github-access/${var.name}/app-id"
   app_parameter_arn = "arn:${local.partition}:ssm:${local.region}:${local.account_id}:parameter${local.app_parameter}"
   saved_app_ids     = local.look_up_app ? zipmap(data.aws_ssm_parameters_by_path.app[0].names, nonsensitive(data.aws_ssm_parameters_by_path.app[0].values)) : {}
   app_id            = local.look_up_app ? try(tonumber(local.saved_app_ids[local.app_parameter]), null) : var.github.app_id
@@ -43,7 +44,7 @@ locals {
 
 data "aws_ssm_parameters_by_path" "app" {
   count = local.look_up_app ? 1 : 0
-  path  = "/${var.name}"
+  path  = "/github-access/${var.name}"
 }
 
 # ---- The key -------------------------------------------------------------------

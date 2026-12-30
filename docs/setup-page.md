@@ -14,8 +14,9 @@ is set up.
    **Continue on GitHub**, **Create GitHub App**, then **Install**. The page says when it all works.
 3. Apply again. This removes the page and its URL.
 
-The app's ID is saved in the SSM parameter `/<name>/app-id` (`/aws-mgmt-github-access/app-id` unless
-you set `name`). The module finds it there and gives it as its `app_id` output.
+The app's ID is saved in the SSM parameter `/github-access/<name>/app-id`, where `<name>` is
+`aws-mgmt-github-access` unless you set `name`. The module finds it there and gives it as its `app_id`
+output.
 
 ## How it works
 
@@ -99,7 +100,7 @@ load the new key into the new alias.
 - **A new key for the same app** takes a key file, because GitHub makes one only in the app's
   settings. The README's [Replacing the key](../README.md#when-something-goes-wrong) has the steps.
 - **A new app** can be made with the page. Until step 3 is done, what uses the old app doesn't work:
-  1. Delete the saved ID: `aws ssm delete-parameter --name /aws-mgmt-github-access/app-id`
+  1. Delete the saved ID: `aws ssm delete-parameter --name /github-access/aws-mgmt-github-access/app-id`
   2. Add a name to `keys` and apply.
   3. Open `setup_url`, and apply again when it says **All set**.
   4. Delete the old app on GitHub, and remove its name from `keys`.

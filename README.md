@@ -59,7 +59,7 @@ Then make the app and load its key. It takes two clicks, and no key file.
    **Create GitHub App**, then **Install**. The key goes from GitHub into KMS, and the page says when
    everything works.
 3. **Apply again.** This removes the page. The app's ID is saved in the SSM parameter
-   `/<name>/app-id`, where the module finds it, and in its `app_id` output.
+   `/github-access/<name>/app-id`, where the module finds it, and in its `app_id` output.
 
 The page's URL is public until that second apply. `setup_page = false` leaves the page out.
 [The setup page](docs/setup-page.md) says how it works, what keeps it safe, what to do when a setup stops
