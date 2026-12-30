@@ -84,7 +84,7 @@ export async function installationToken({ org, appId, sign, permissions, reposit
     await revoke(made.token, options);
     throw new GitHubError(`GitHub gave more than was asked for: ${extra.map(([name, level]) => `${name}: ${level}`).join(", ")}`, 0);
   }
-  return { token: made.token, expires_at: made.expires_at, permissions: made.permissions };
+  return { token: made.token, expires_at: made.expires_at, permissions: made.permissions, bot: `${installation.app_slug}[bot]` };
 }
 
 /** Ends a token before its hour is up. */

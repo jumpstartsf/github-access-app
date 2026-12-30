@@ -17,8 +17,10 @@ locals {
   region     = data.aws_region.current.region
 
   descriptions = {
-    read_settings   = "Gives a token that reads the organization's settings and repos, for Terraform plans."
-    change_settings = "Gives a token that changes the organization's settings and repos, for Terraform applies."
+    read_settings     = "Gives a token that reads the organization's settings and repos, for Terraform plans."
+    change_settings   = "Gives a token that changes the organization's settings and repos, for Terraform applies."
+    open_pull_request = "Opens a pull request on a jumpstart/ branch, or updates it. Gives no token, and can't merge."
+    tag_release       = "Tags and publishes a release of a commit on main, or of an approved hotfix. Gives no token."
   }
   slugs = { for f in keys(var.functions) : f => replace(f, "_", "-") }
 

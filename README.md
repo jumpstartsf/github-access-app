@@ -6,8 +6,8 @@ what the app can do, for an hour at most.
 
 It is part of [Jumpstart](https://app.sundeepbath.com), and works without it.
 
-> **Status:** being built. It covers Terraform plans and applies. Opening pull requests,
-> creating release tags, CI runners and monitoring come next.
+> **Status:** being built. It covers Terraform plans and applies, pull requests and release
+> tags. CI runners and monitoring come next.
 
 ## Why
 
@@ -22,13 +22,17 @@ functions sit in front of it, one per job:
 | --- | --- | --- |
 | `read_settings` | A token that reads the organization's settings and repos | Terraform plans, drift checks |
 | `change_settings` | A token that changes them. The only one with admin | Terraform applies on `main` |
+| `open_pull_request` | No token. It opens the pull request, or updates it | Bots that keep a repo up to date |
+| `tag_release` | No token. It tags the release and publishes it | The workflow that releases |
 
 - **AWS decides who may call what.** A caller is an IAM role, and it gets
   `lambda:InvokeFunction` on one function.
 - **A request can't ask for more.** Each function's permissions are fixed in
-  [`functions.mjs`](module/src/functions.mjs), and a function refuses any setting sent to it.
-- **Each token is on record.** The function's log has when, and with which permissions,
-  never the token.
+  [`functions.mjs`](module/src/functions.mjs), and one that gives a token takes no settings at all.
+- **Two do the work themselves,** so no write token leaves AWS. [What they
+  refuse](#what-the-last-two-refuse) is more than GitHub's permissions can say.
+- **Everything is on record.** The function's log has each token's time and permissions, and each
+  pull request and tag. Never a token, or what is in a file.
 
 ## Use it
 
@@ -38,8 +42,10 @@ module "github_access" {
 
   github = { org = "acme", app_id = 123456 }
   functions = {
-    read_settings   = { callers = ["terraform-plan-role"] }
-    change_settings = { callers = ["terraform-apply-role"] }
+    read_settings     = { callers = ["terraform-plan-role"] }
+    change_settings   = { callers = ["terraform-apply-role"] }
+    open_pull_request = { callers = ["upkeep-role"] }  # leave out what you don't use
+    tag_release       = { callers = ["release-role"] }
   }
 }
 ```
@@ -47,7 +53,8 @@ module "github_access" {
 1. **Create the app** in your organization's settings, with these permissions, and install
    it. Organization: Administration, Members and Custom repository roles. Repository:
    Administration, Contents, Environments and Variables. All read and write, and Actions
-   read only. It needs no webhook.
+   read only. `open_pull_request` also needs Pull requests and Workflows, read and write, and
+   `tag_release` needs Pull requests, read only. It needs no webhook.
 2. **Apply the module.** Leave `app_id` out if there is no app yet.
 3. **Load the key.** Make a private key in the app's settings, upload the `.pem` file to
    [AWS CloudShell](https://console.aws.amazon.com/cloudshell/home) in the same account and
@@ -65,6 +72,41 @@ aws lambda invoke --function-name aws-mgmt-github-access-read-settings-fn --qual
 ```
 
 `out.json` holds `token`, `expires_at` and `permissions`. Mask the token before you print anything.
+
+The other two take what to do, and answer with what they did:
+
+```bash
+aws lambda invoke --function-name aws-mgmt-github-access-tag-release-fn --qualifier live --cli-binary-format raw-in-base64-out \
+  --payload '{"repository": "web", "tag": "v1.2.0", "commit": "<40 characters>"}' out.json
+```
+
+| `open_pull_request` | |
+| --- | --- |
+| `repository`, `title`, `body` | The repo's name without its owner, and the pull request's text |
+| `branch` | Starts with `jumpstart/`. An open pull request from it is updated |
+| `commit` | The commit of the default branch to build on |
+| `files` | `[{ "path": "a.txt", "content": "..." }]`, with `null` for a file to delete |
+| `labels`, `replaces` | Optional: `High Priority` or `Security`, and the number of an older pull request of its own to close |
+
+| `tag_release` | |
+| --- | --- |
+| `repository`, `tag`, `commit` | The tag looks like `v1.2.3` |
+| `hotfix`, `message` | Optional: the number of the hotfix's pull request, and a message for the tag |
+| `move_major` | Optional: `true` also moves `v1` to this release |
+
+## What the last two refuse
+
+**`open_pull_request`** can't merge, approve, or push to any branch outside `jumpstart/`. It builds only
+on a commit of the default branch, and leaves a branch alone once someone else pushed to it. In
+`.github/workflows` it changes only which release of Jumpstart's workflows a file names, because a
+pushed branch can start its own workflows.
+
+**`tag_release`** never moves a release or tags an older version than the newest. It tags only:
+
+- a commit on the default branch, or
+- a hotfix: the latest release plus one pull request, and nothing else that is waiting. It needs as
+  many approvals of that exact commit as the default branch asks for, by people who didn't write
+  it, one of them an admin.
 
 ## When something goes wrong
 

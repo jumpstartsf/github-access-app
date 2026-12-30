@@ -68,10 +68,12 @@ test("AWS refuses a function to anyone but its own caller", async () => {
   // Callers get the checked version only.
   assert.ok((await invoke("plan", "read-settings", {}, "candidate")).denied);
   assert.ok((await invoke("plan", "read-settings", {}, "")).denied);
+  assert.ok((await invoke("changes", "tag-release")).denied);
+  assert.ok((await invoke("release", "open-pull-request")).denied);
 });
 
 test("a caller can't sign with the key itself", async () => {
-  for (const role of ["plan", "apply"]) {
+  for (const role of ["plan", "apply", "changes", "release"]) {
     const r = await aws(role, "kms", "sign", "--region", process.env.AWS_REGION, "--key-id", "alias/aws-dev-github-access-1-kms", "--message", "eA==", "--signing-algorithm", "RSASSA_PKCS1_V1_5_SHA_256");
     assert.ok(!r.ok && /AccessDenied/.test(r.out), r.out);
   }
@@ -80,4 +82,61 @@ test("a caller can't sign with the key itself", async () => {
 test("a caller can't ask for more", async () => {
   const r = await invoke("plan", "read-settings", { permissions: { contents: "write" }, repositories: [OFF_LIMITS] });
   assert.match(r.error, /takes no settings/);
+});
+
+// ---- The functions that do the work themselves
+
+const repo = `/repos/${ORG}/${REPO}`;
+const main = async () => (await github(read, "GET", `${repo}/git/ref/heads/main`)).body.object.sha;
+
+test("open-pull-request opens one, updates it, and leaves it to a person", async () => {
+  const branch = "jumpstart/e2e", commit = await main();
+  await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // left by a run that was cut off
+  const send = (text, more) => invoke("changes", "open-pull-request", {
+    repository: REPO, branch, commit, title: "Test: a pull request by the dev copy", body: "github-access-app's tests opened this, and delete its branch when they are done.", files: [{ path: "e2e.txt", content: text }], ...more,
+  });
+  try {
+    const first = await send("one\n");
+    assert.ok(first.body?.opened, first.error);
+    const second = await send(`${new Date().toISOString()}\n`);
+    assert.deepEqual([second.body?.number, second.body?.opened], [first.body.number, false], second.error);
+    assert.equal(await main(), commit, "main moved");
+    assert.equal(second.body.token, undefined);
+
+    // Someone else's commit makes the branch theirs. The settings token stands in for a person: it's
+    // the same app, so the commit names another author.
+    const base = (await github(read, "GET", `${repo}/git/commits/${second.body.commit}`)).body;
+    const theirs = (await github(change, "POST", `${repo}/git/commits`, { message: "By someone else", tree: base.tree.sha, parents: [second.body.commit], author: { name: "Someone else", email: "someone@example.com" } })).body.sha;
+    assert.equal((await github(change, "PATCH", `${repo}/git/refs/heads/${branch}`, { sha: theirs })).status, 200);
+    assert.match((await send("three\n")).error, /Someone else pushed/);
+  } finally {
+    await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // closes the pull request too
+  }
+});
+
+test("open-pull-request refuses what it shouldn't do", async () => {
+  const commit = await main(), files = [{ path: "e2e.txt", content: "x" }], ask = { repository: REPO, branch: "jumpstart/refused", commit, title: "Refused", body: "This must fail", files };
+  for (const [more, why] of [
+    [{ branch: "main" }, /must be a branch that starts with/],
+    [{ repository: OFF_LIMITS }, /isn't allowed to work on/],
+    [{ files: [{ path: ".github/workflows/new.yml", content: "on: push" }] }, /only the release of Jumpstart's workflows/],
+    [{ merge: true }, /doesn't take merge/],
+  ]) assert.match((await invoke("changes", "open-pull-request", { ...ask, ...more })).error, why);
+  assert.equal((await github(read, "GET", `${repo}/git/ref/heads/jumpstart/refused`)).status, 404);
+});
+
+test("tag-release tags main, never moves a release, and refuses a commit that isn't on main", async () => {
+  const commit = await main();
+  const tags = (await github(read, "GET", `${repo}/git/matching-refs/tags/v1.0.`)).body.map((t) => Number(t.ref.split(".").at(-1)));
+  const tag = `v1.0.${Math.max(-1, ...tags) + 1}`;
+  const made = await invoke("release", "tag-release", { repository: REPO, tag, commit });
+  assert.deepEqual([made.body?.tag, made.body?.tagged], [tag, true], made.error);
+  assert.equal((await github(read, "GET", `${repo}/git/ref/tags/${tag}`)).body.object.sha, commit);
+
+  const tree = (await github(read, "GET", `${repo}/git/commits/${commit}`)).body.tree.sha;
+  const stray = (await github(change, "POST", `${repo}/git/commits`, { message: "Not on main", tree, parents: [commit] })).body.sha;
+  const next = `v1.0.${Number(tag.split(".").at(-1)) + 1}`;
+  assert.match((await invoke("release", "tag-release", { repository: REPO, tag: next, commit: stray })).error, /isn't on main/);
+  assert.match((await invoke("release", "tag-release", { repository: REPO, tag, commit: stray })).error, /already exists/);
+  assert.match((await invoke("release", "tag-release", { repository: OFF_LIMITS, tag, commit })).error, /isn't allowed to work on/);
 });

@@ -1,0 +1,66 @@
+// Opens a pull request, or brings one it opened up to date. It gives no token, and
+// there is nothing here that merges, approves or pushes to main.
+import { kinds, refuse, take } from "./input.mjs";
+
+const WORKFLOW = /^\.github\/workflows\//i;
+const LABELS = { "High Priority": { color: "d93f0b", description: "Look at this first" }, Security: { color: "b60205", description: "Fixes a vulnerability" } };
+
+const path = (v) => typeof v === "string" && v.length <= 400 && !/[\0\\]/.test(v) && v.split("/").every((part) => part && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
+const files = {
+  ok: (v) => Array.isArray(v) && v.length > 0 && v.length <= 300 && v.every((f) => f && Object.keys(f).every((k) => k === "path" || k === "content") && path(f.path) && (f.content === null || typeof f.content === "string"))
+    && new Set(v.map((f) => f.path)).size === v.length,
+  says: "a list of { path, content }, each file once, with content null for a file to delete",
+};
+const branch = { ok: (v) => typeof v === "string" && v.length <= 200 && /^jumpstart(\/[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*)+$/.test(v) && !v.endsWith(".lock"), says: "a branch that starts with jumpstart/" };
+const labels = { ok: (v) => Array.isArray(v) && v.every((l) => Object.hasOwn(LABELS, l)), says: `some of ${Object.keys(LABELS).join(", ")}` };
+
+export const read = (event) => take(event, {
+  repository: kinds.repository, branch, commit: kinds.commit, files, title: kinds.title, body: kinds.body, "labels?": labels, "replaces?": kinds.number,
+});
+
+/** A token changes workflow files only when this pull request does. */
+export const permissions = ({ files }) => ({ contents: "write", pull_requests: "write", ...(files.some((f) => WORKFLOW.test(f.path)) ? { workflows: "write" } : {}) });
+
+/** A workflow without the releases of Jumpstart's workflows that it names. */
+const unpinned = (text) => text.replace(/((?:uses:\s*["']?jumpstartsf\/reusable-workflows\/\.github\/workflows\/[\w.-]+\.ya?ml@)|(?:repository:\s*jumpstartsf\/reusable-workflows\s+ref:\s*))v\d+(?:\.\d+\.\d+)?(?![\w.-])/g, "$1");
+
+export async function work({ api, or, org, bot }, input) {
+  const { repository, branch, commit, title, body, files } = input;
+  const { default_branch: main } = await api("GET", "");
+  // Built on main as it is or was, so nothing else rides along.
+  const from = await api("GET", `/compare/${encodeURIComponent(main)}...${commit}?per_page=1`).catch(or(404, {}));
+  if (!["identical", "behind"].includes(from.status)) refuse(`${commit} isn't on ${main}.`);
+
+  // A pushed branch can start its own workflows, so all that may change in one is
+  // the release of Jumpstart's workflows it names.
+  for (const f of files.filter((f) => WORKFLOW.test(f.path))) {
+    const now = f.content === null ? null : await api("GET", `/contents/${f.path.split("/").map(encodeURIComponent).join("/")}?ref=${commit}`).catch(or(404, null));
+    if (now?.type !== "file" || unpinned(Buffer.from(now.content, "base64").toString()) !== unpinned(f.content)) refuse(`In ${f.path}, only the release of Jumpstart's workflows may change.`);
+  }
+
+  // Someone else's commit makes the branch theirs. A merge from main doesn't.
+  const ours = (commits) => commits.every((c) => c.author?.login === bot || (c.parents?.length ?? 0) > 1);
+  const before = await api("GET", `/compare/${encodeURIComponent(main)}...${encodeURIComponent(branch)}?per_page=100`).catch(or(404, null));
+  if (before && (before.total_commits > 100 || !ours(before.commits))) refuse(`Someone else pushed to ${branch}, so it's theirs now.`);
+
+  const base = await api("GET", `/git/commits/${commit}`);
+  const tree = await api("POST", "/git/trees", { base_tree: base.tree.sha, tree: files.map((f) => ({ path: f.path, mode: "100644", type: "blob", ...(f.content === null ? { sha: null } : { content: f.content }) })) });
+  if (tree.sha === base.tree.sha) refuse("This changes nothing.");
+  const { sha } = await api("POST", "/git/commits", { message: title, tree: tree.sha, parents: [commit] });
+  if (before) await api("PATCH", `/git/refs/heads/${branch}`, { sha, force: true });
+  else await api("POST", "/git/refs", { ref: `refs/heads/${branch}`, sha });
+
+  const [open] = await api("GET", `/pulls?state=open&base=${encodeURIComponent(main)}&head=${encodeURIComponent(`${org}:${branch}`)}`);
+  const pull = open ? await api("PATCH", `/pulls/${open.number}`, { title, body }) : await api("POST", "/pulls", { title, body, head: branch, base: main });
+  for (const name of input.labels ?? []) await api("POST", "/labels", { name, ...LABELS[name] }).catch(or(422, null));
+  if (input.labels?.length) await api("POST", `/issues/${pull.number}/labels`, { labels: input.labels });
+
+  if (input.replaces && input.replaces !== pull.number) {
+    const old = await api("GET", `/pulls/${input.replaces}`);
+    if (old.state === "open" && old.user?.login === bot) {
+      await api("POST", `/issues/${old.number}/comments`, { body: `#${pull.number} has everything this one does, so this isn't needed.` });
+      await api("PATCH", `/pulls/${old.number}`, { state: "closed" });
+    }
+  }
+  return { number: pull.number, url: pull.html_url, commit: sha, opened: !open };
+}

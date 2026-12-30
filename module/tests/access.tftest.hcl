@@ -68,6 +68,21 @@ run "before_there_is_an_app" {
   }
 }
 
+run "every_function" {
+  variables {
+    functions = {
+      read_settings     = { callers = ["plan-role"] }
+      change_settings   = { callers = ["apply-role"] }
+      open_pull_request = { callers = ["api-role", "access-role"] }
+      tag_release       = { callers = ["release-role"] }
+    }
+  }
+  assert {
+    condition     = length(aws_iam_role_policy.caller) == 5 && alltrue([for f in aws_lambda_function.this : length(f.function_name) <= 64 && length(f.description) <= 256])
+    error_message = "Each function has its own name, description and callers."
+  }
+}
+
 run "unknown_function" {
   command = plan
   variables { functions = { everything = {} } }

@@ -34,7 +34,6 @@ If a test fails, nothing is released until a later merge passes. The tests also 
 
 ## Adding a function
 
-Add its permissions to `functions.mjs`, its name to the `functions` variable and its description to
-`main.tf`. Give it as little as its job needs. When a job only needs one change made, such as opening
-a pull request, let the function make it and give no token. Then add a test in `e2e/` for what it does
+Add it to `functions.mjs`, its name to the `functions` variable and its description to `main.tf`. Give it as little as its job needs. When a job only needs one change made, such as opening
+a pull request, let the function make it and give no token, as `pull-request.mjs` does. Then add a test in `e2e/` for what it does
 and for what it has to refuse.

@@ -1,0 +1,196 @@
+// The functions that do the work themselves, against a repo that lives in memory.
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+import { run } from "../src/index.mjs";
+import { repo } from "./repo.mjs";
+import { world } from "./world.mjs";
+
+const PLAN = (v, more = "") => `jobs:\n  plan:\n    uses: jumpstartsf/reusable-workflows/.github/workflows/terraform-plan.yml@${v}\n${more}`;
+const WORKFLOW = ".github/workflows/plan.yml", CONFIG = "infra/jumpstart.yaml";
+let r, w, main;
+
+beforeEach(() => {
+  r = repo();
+  main = r.commit({ [CONFIG]: "a: 1\n", [WORKFLOW]: PLAN("v1.0.0"), "old.txt": "x" });
+  r.refs.set("heads/main", main);
+  w = world({ permissions: { contents: "write", pull_requests: "write", workflows: "write", members: "write" }, repo: r });
+});
+const call = (name, event, env = {}) => run(event, { FUNCTION: name, ORG: "acme", APP_ID: "123", KEYS: "new", ...env }, w.options);
+const open = (more) => call("open_pull_request", { repository: "infra", branch: "jumpstart/updates", commit: main, title: "Update", body: "Why", files: [{ path: CONFIG, content: "a: 2\n" }], ...more });
+const tag = (more) => call("tag_release", { repository: "infra", tag: "v1.0.0", commit: main, ...more });
+const nothing = () => assert.deepEqual(r.posts, []);
+const spent = () => assert.equal(w.tokens.size, 0, "the token ends with the request");
+
+// ---- open_pull_request
+
+test("opens a pull request with exactly these files", async () => {
+  const made = await open({ files: [{ path: CONFIG, content: "a: 2\n" }, { path: "old.txt", content: null }, { path: "docs/new.md", content: "hi" }], labels: ["Security"] });
+  assert.deepEqual(made, { number: 1, url: "https://github.com/acme/infra/pull/1", commit: r.refs.get("heads/jumpstart/updates"), opened: true });
+  assert.deepEqual(r.files(made.commit), { [CONFIG]: "a: 2\n", [WORKFLOW]: PLAN("v1.0.0"), "docs/new.md": "hi" });
+  assert.equal(r.refs.get("heads/main"), main);
+  assert.ok(r.posts.includes("POST /issues/1/labels"));
+  spent();
+});
+
+test("brings its own one up to date, and closes the one it replaces", async () => {
+  await open({ branch: "jumpstart/security-updates" });
+  await open();
+  const again = await open({ title: "Newer", files: [{ path: CONFIG, content: "a: 3\n" }], replaces: 1 });
+  assert.deepEqual([again.number, again.opened, r.pulls[1].title, r.pulls[0].state], [2, false, "Newer", "closed"]);
+  assert.equal(r.files(again.commit)[CONFIG], "a: 3\n");
+});
+
+test("leaves a branch someone pushed to, and someone else's pull request", async () => {
+  await open();
+  r.refs.set("heads/jumpstart/updates", r.commit({ [CONFIG]: "mine" }, { on: [r.refs.get("heads/jumpstart/updates")] }));
+  r.posts = [];
+  await assert.rejects(open(), /Someone else pushed to jumpstart\/updates/);
+  nothing();
+  r.refs.set("heads/dan", r.commit({ x: "1" }, { on: [main] }));
+  r.pull({ head: "dan" }, "dan");
+  await open({ branch: "jumpstart/other", replaces: 2 });
+  assert.equal(r.pulls[1].state, "open");
+  spent();
+});
+
+test("in a workflow, only the release of Jumpstart's workflows may change", async () => {
+  const at = (content, path = WORKFLOW) => open({ files: [{ path, content }] });
+  for (const [content, path] of [[PLAN("v1.1.0", "  steal:\n    runs-on: x\n")], [PLAN("main")], [PLAN("v1.1.0").replace("jumpstartsf", "evil")], [PLAN("v1.1.0").replace("terraform-plan", "other")], [null], [PLAN("v1.1.0"), ".github/workflows/new.yml"]]) {
+    await assert.rejects(at(content, path), /only the release of Jumpstart's workflows may change/);
+  }
+  nothing();
+  const { commit } = await at(PLAN("v1.1.0"));
+  assert.equal(r.files(commit)[WORKFLOW], PLAN("v1.1.0"));
+  spent();
+});
+
+test("asks for the right to change workflows only when it does", async () => {
+  const asked = () => w.requests.findLast((q) => q.path.endsWith("/access_tokens")).body;
+  await open();
+  assert.deepEqual(asked(), { permissions: { contents: "write", pull_requests: "write" }, repositories: ["infra"] });
+  await open({ branch: "jumpstart/w", files: [{ path: WORKFLOW, content: PLAN("v1.1.0") }] });
+  assert.equal(asked().permissions.workflows, "write");
+});
+
+test("builds only on main", async () => {
+  const other = r.commit({ x: "1" }, { on: [main] });
+  await assert.rejects(open({ commit: other }), /isn't on main/);
+  await assert.rejects(open({ commit: "f".repeat(40) }), /isn't on main/);
+  await assert.rejects(open({ files: [{ path: CONFIG, content: "a: 1\n" }] }), /changes nothing/);
+  assert.equal(r.pulls.length, 0);
+});
+
+test("refuses what it doesn't take, before it signs in", async () => {
+  const bad = [
+    { branch: "main" }, { branch: "jumpstart" }, { branch: "jumpstart/../main" }, { branch: "jumpstart/a..b" }, { branch: "jumpstart//a" }, { branch: "refs/heads/main" },
+    { files: [] }, { files: [{ path: "../x", content: "" }] }, { files: [{ path: "/x", content: "" }] }, { files: [{ path: ".git/config", content: "" }] }, { files: [{ path: "a", content: "", mode: "120000" }] },
+    { files: [{ path: "a", content: "1" }, { path: "a", content: "2" }] }, { repository: "acme/infra" }, { repository: ".." }, { commit: "main" }, { labels: ["bug"] }, { merge: true }, { base: "release" }, { permissions: { administration: "write" } },
+  ];
+  for (const more of bad) await assert.rejects(open(more), { name: "RefusedError" }, JSON.stringify(more));
+  assert.equal(w.requests.length, 0);
+});
+
+test("works only on the repos it was given", async () => {
+  await assert.rejects(call("open_pull_request", { repository: "infra", branch: "jumpstart/x", commit: main, title: "x", body: "x", files: [{ path: "a", content: "b" }] }, { REPOSITORIES: "other" }), /isn't allowed to work on infra/);
+  assert.equal(w.requests.length, 0);
+});
+
+test("the log says what it did, and never the token or the files", async () => {
+  await open({ files: [{ path: "a", content: "contents of a" }] });
+  await assert.rejects(open({ commit: "f".repeat(40) }));
+  assert.match(w.logs[0], /"did":\{"number":1/);
+  assert.match(w.logs[1], /"failed":".*isn't on main/);
+  assert.doesNotMatch(w.logs.join(), /ghs_|contents of a/);
+});
+
+// ---- tag_release
+
+const released = async (n = "v1.0.0") => { await tag({ tag: n }); r.posts = []; };
+
+test("tags a commit on main and publishes it", async () => {
+  await released();
+  const next = r.commit({ x: "1" }, { on: [main] }), newest = r.commit({ x: "2" }, { on: [next] });
+  r.refs.set("heads/main", newest);
+  assert.deepEqual(await tag({ tag: "v1.1.0", commit: next }), { tag: "v1.1.0", commit: next, url: "https://github.com/acme/infra/releases/tag/v1.1.0", tagged: true });
+  assert.equal(r.refs.get("tags/v1.1.0"), next);
+  assert.equal(r.releases[1].previous_tag_name, "v1.0.0");
+  assert.equal(r.refs.has("tags/v1"), false);
+  spent();
+});
+
+test("moves the major tag when asked", async () => {
+  await tag({ move_major: true });
+  const next = r.commit({ x: "1" }, { on: [main] });
+  r.refs.set("heads/main", next);
+  await tag({ tag: "v1.1.0", commit: next, move_major: true });
+  assert.deepEqual([r.refs.get("tags/v1"), r.refs.get("tags/v1.0.0")], [next, main]);
+});
+
+test("finishes a release that was cut off, and never moves one", async () => {
+  r.refs.set("tags/v1.0.0", main);
+  assert.equal((await tag()).tagged, false);
+  assert.equal(r.releases.length, 1);
+  await tag();
+  assert.equal(r.releases.length, 1);
+  const next = r.commit({ x: "1" }, { on: [main] });
+  r.refs.set("heads/main", next);
+  await assert.rejects(tag({ commit: next }), /already exists, at another commit/);
+  await assert.rejects(tag({ tag: "v0.9.0" }), /v1.0.0 is newer than v0.9.0/);
+});
+
+test("refuses a commit that isn't on main", async () => {
+  await assert.rejects(tag({ commit: r.commit({ x: "1" }, { on: [main] }) }), /isn't on main, and no hotfix/);
+  nothing();
+  spent();
+});
+
+/** v1.0.0 is out, main has moved on, and a pull request fixes the release. */
+async function hotfix({ from = main, approve = true } = {}) {
+  await released();
+  r.refs.set("heads/main", r.commit({ next: "1" }, { on: [main] }));
+  const fix = r.commit({ fix: "1" }, { on: [from === "main" ? r.refs.get("heads/main") : from], by: "dan" });
+  r.refs.set("heads/fix", fix);
+  const number = r.pull({ head: "fix" }, "dan");
+  r.rights = { kim: "admin", lee: "write", dan: "admin" };
+  if (approve) r.reviews[number] = [{ user: { login: "kim" }, state: "APPROVED", commit_id: fix }];
+  return { tag: "v1.0.1", commit: fix, hotfix: number, message: "Hotfix v1.0.1\n\nHotfix-Of: v1.0.0" };
+}
+
+test("tags an approved hotfix, with its message", async () => {
+  const event = await hotfix();
+  await tag(event);
+  const made = r.objects.get(r.refs.get("tags/v1.0.1"));
+  assert.deepEqual([made.object, made.message], [event.commit, event.message]);
+  // Again, after a run that was cut off: the tag is one with a message now.
+  r.releases = [];
+  assert.equal((await tag(event)).tagged, false);
+});
+
+test("a hotfix needs the approvals main asks for", async () => {
+  const event = await hotfix({ approve: false }), by = (login, more) => ({ user: { login }, state: "APPROVED", commit_id: event.commit, ...more });
+  for (const reviews of [[], [by("dan")], [by("lee")], [by("eve")], [by("kim", { commit_id: main })], [by("kim"), by("kim", { state: "DISMISSED" })]]) {
+    r.reviews[1] = reviews;
+    await assert.rejects(tag(event), /needs 1 approval/, JSON.stringify(reviews));
+  }
+  r.reviews[1] = [by("kim"), by("lee", { state: "CHANGES_REQUESTED" })];
+  await assert.rejects(tag(event), /asked for changes/);
+  nothing();
+  r.approvals = 0;
+  assert.equal((await tag(event)).tagged, true);
+});
+
+test("a hotfix is the latest release plus the fix, and nothing else", async () => {
+  await assert.rejects(hotfix({ from: "main" }).then(tag), /plus the fix, and nothing else from main/);
+  const event = { tag: "v1.0.1", commit: r.commit({ y: "1" }, { on: [main] }), hotfix: 1 };
+  await assert.rejects(tag(event), /isn't a pull request to main with/);
+  Object.assign(r.pulls[0], { draft: true });
+  await assert.rejects(tag({ ...event, commit: r.pulls[0].head.sha }), /isn't a pull request to main with/);
+  Object.assign(r.pulls[0], { draft: false });
+  await assert.rejects(tag({ ...event, commit: r.pulls[0].head.sha, tag: "v1.1.0" }), /next patch of the latest release, v1.0.0/);
+  nothing();
+});
+
+test("a release takes only what it knows", async () => {
+  for (const more of [{ tag: "v1" }, { tag: "v01.0.0" }, { tag: "1.0.0" }, { commit: "main" }, { hotfix: "1" }, { force: true }]) await assert.rejects(tag(more), { name: "RefusedError" }, JSON.stringify(more));
+  assert.equal(w.requests.length, 0);
+});

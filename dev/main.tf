@@ -36,8 +36,10 @@ module "access" {
   name   = "aws-dev-github-access"
   github = { org = "jumpstartsf", app_id = local.app_id }
   functions = {
-    read_settings   = { callers = ["aws-dev-github-access-test-plan-role"] }
-    change_settings = { callers = ["aws-dev-github-access-test-apply-role"] }
+    read_settings     = { callers = ["aws-dev-github-access-test-plan-role"] }
+    change_settings   = { callers = ["aws-dev-github-access-test-apply-role"] }
+    open_pull_request = { callers = ["aws-dev-github-access-test-changes-role"] }
+    tag_release       = { callers = ["aws-dev-github-access-test-release-role"] }
   }
   only_repositories    = ["github-access-app-test"]
   permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/aws-org-workload-boundary-policy"
