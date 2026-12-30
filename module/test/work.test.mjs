@@ -49,6 +49,7 @@ test("asks teams for a review once, and opens it anyway when GitHub won't ask th
   assert.deepEqual([again.opened, "asked" in again, r.posts.some((p) => p.endsWith("requested_reviewers"))], [false, false, false]);
   const other = await open({ branch: "jumpstart/other", review_teams: ["team-gone"] });
   assert.deepEqual([other.opened, other.asked], [true, false]);
+  assert.match(other.why_not_asked, /422/);
   spent();
 });
 
