@@ -81,7 +81,7 @@ test("a caller can't sign with the key itself", async () => {
 
 test("a caller can't ask for more", async () => {
   const r = await invoke("plan", "read-settings", { permissions: { contents: "write" }, repositories: [OFF_LIMITS] });
-  assert.match(r.error, /takes no settings/);
+  assert.match(r.refused, /takes no settings/);
 });
 
 // ---- The functions that do the work themselves
@@ -111,7 +111,7 @@ test("open-pull-request opens one, updates it, closes it, and leaves a person's 
     const base = (await github(read, "GET", `${repo}/git/commits/${second.body.commit}`)).body;
     const theirs = (await github(change, "POST", `${repo}/git/commits`, { message: "By someone else", tree: base.tree.sha, parents: [second.body.commit], author: { name: "Someone else", email: "nobody@example.invalid" } })).body.sha;
     assert.equal((await github(change, "PATCH", `${repo}/git/refs/heads/${branch}`, { sha: theirs })).status, 200);
-    assert.match((await send("three\n")).error, /Someone else pushed/);
+    assert.match((await send("three\n")).refused, /Someone else pushed/);
   } finally {
     await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`);
   }
@@ -124,7 +124,7 @@ test("open-pull-request refuses what it shouldn't do", async () => {
     [{ repository: OFF_LIMITS }, /isn't allowed to work on/],
     [{ files: [{ path: ".github/workflows/new.yml", content: "on: push" }] }, /only the release of Jumpstart's workflows/],
     [{ merge: true }, /doesn't take merge/],
-  ]) assert.match((await invoke("changes", "open-pull-request", { ...ask, ...more })).error, why);
+  ]) assert.match((await invoke("changes", "open-pull-request", { ...ask, ...more })).refused, why);
   assert.equal((await github(read, "GET", `${repo}/git/ref/heads/jumpstart/refused`)).status, 404);
 });
 
@@ -139,7 +139,7 @@ test("tag-release tags main, never moves a release, and refuses a commit that is
   const tree = (await github(read, "GET", `${repo}/git/commits/${commit}`)).body.tree.sha;
   const stray = (await github(change, "POST", `${repo}/git/commits`, { message: "Not on main", tree, parents: [commit] })).body.sha;
   const next = `v1.0.${Number(tag.split(".").at(-1)) + 1}`;
-  assert.match((await invoke("release", "tag-release", { repository: REPO, tag: next, commit: stray })).error, /isn't on main/);
-  assert.match((await invoke("release", "tag-release", { repository: REPO, tag, commit: stray })).error, /already exists/);
-  assert.match((await invoke("release", "tag-release", { repository: OFF_LIMITS, tag, commit })).error, /isn't allowed to work on/);
+  assert.match((await invoke("release", "tag-release", { repository: REPO, tag: next, commit: stray })).refused, /isn't on main/);
+  assert.match((await invoke("release", "tag-release", { repository: REPO, tag, commit: stray })).refused, /already exists/);
+  assert.match((await invoke("release", "tag-release", { repository: OFF_LIMITS, tag, commit })).refused, /isn't allowed to work on/);
 });

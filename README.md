@@ -132,6 +132,9 @@ To close a pull request it opened, send only `repository`, `close` with its numb
 | `hotfix`, `message` | Optional: the number of the hotfix's pull request, and a message for the tag |
 | `move_major` | Optional: `true` also moves `v1` to this release |
 
+When one won't do what you ask, the answer is `{ "refused": "why" }`. Check for it: to AWS the call
+worked, so that a refusal never sets off the alarm. A real failure is an error of the function.
+
 ## What the last two refuse
 
 **`open_pull_request`** can't merge, approve, or push to any branch outside `jumpstart/`. It builds only

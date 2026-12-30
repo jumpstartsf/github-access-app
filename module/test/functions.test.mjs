@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FUNCTIONS } from "../src/functions.mjs";
-import { run } from "../src/index.mjs";
+import { answer, run } from "../src/index.mjs";
 import { world } from "./world.mjs";
 
 const env = (name, more) => ({ FUNCTION: name, ORG: "acme", APP_ID: "123", KEYS: "old,new", ...more });
@@ -81,6 +81,14 @@ test("errors say what to do", async () => {
   await assert.rejects(go({}, { APP_ID: "9" }), /doesn't accept this key/);
   await assert.rejects(go({ permissions: { ...all, members: undefined } }), /lacks these permissions on acme: members: read/);
   await assert.rejects(go({ states: { new: "PendingImport" } }), /import-key/);
+});
+
+test("a refusal is an answer, so only a real failure counts as an error in AWS", async () => {
+  assert.deepEqual(await answer({ x: 1 }, env("read_settings"), world({ permissions: all }).options), { refused: "read_settings takes no settings, and got x" });
+  const { permissions } = FUNCTIONS.open_pull_request;
+  assert.match((await answer({ repository: "web", branch: "main" }, env("open_pull_request"), world({ permissions }).options)).refused, /branch must be/);
+  await assert.rejects(answer({ repository: "web", close: 1, body: "x" }, env("open_pull_request"), world({ permissions, installed: false }).options), /isn't installed/);
+  await assert.rejects(answer({ check: true }, env("read_settings"), world({ permissions: all, installed: false }).options), /isn't installed/);
 });
 
 test("a read is tried again when GitHub has a problem, a write isn't", async () => {
