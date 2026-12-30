@@ -27,7 +27,8 @@ locals {
   callers = { for c in flatten([
     for f, v in var.functions : [for role in v.callers : { function = f, role = role }]
   ]) : "${c.function}/${c.role}" => c }
-  jobs = { for f, v in var.functions : f => v.jobs if length(v.jobs) > 0 }
+  jobs     = { for f, v in var.functions : f => v.jobs if length(v.jobs) > 0 }
+  partners = try(var.functions["open_pull_request"].partners, [])
 }
 
 # ---- The key -------------------------------------------------------------------
@@ -248,6 +249,40 @@ resource "aws_iam_role_policy" "job" {
       Effect   = "Allow"
       Action   = "lambda:InvokeFunction"
       Resource = aws_lambda_alias.live[each.key].arn
+    }]
+  })
+}
+
+# A partner's own role takes this one on, with the external ID it uses for this company
+# alone, so its service can't be talked into acting on one customer for another.
+resource "aws_iam_role" "partner" {
+  count                = length(local.partners) > 0 ? 1 : 0
+  name                 = "${var.name}-partner-role"
+  description          = "Partners open pull requests through the GitHub access app with it, and can do nothing else."
+  max_session_duration = 3600
+  permissions_boundary = var.permissions_boundary
+  tags                 = var.tags
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [for p in local.partners : {
+      Effect    = "Allow"
+      Principal = { AWS = p.role_arn }
+      Action    = "sts:AssumeRole"
+      Condition = { StringEquals = { "sts:ExternalId" = p.external_id } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "partner" {
+  count = length(aws_iam_role.partner)
+  name  = "call"
+  role  = aws_iam_role.partner[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = aws_lambda_alias.live["open_pull_request"].arn
     }]
   })
 }
