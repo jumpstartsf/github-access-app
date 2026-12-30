@@ -1,5 +1,5 @@
-// Opens a pull request, or brings one it opened up to date. It gives no token, and
-// there is nothing here that merges, approves or pushes to main.
+// Opens a pull request, brings one it opened up to date, or closes one it opened. It
+// gives no token, and there is nothing here that merges, approves or pushes to main.
 import { kinds, refuse, take } from "./input.mjs";
 
 const WORKFLOW = /^\.github\/workflows\//i;
@@ -14,17 +14,39 @@ const files = {
 const branch = { ok: (v) => typeof v === "string" && v.length <= 200 && /^jumpstart(\/[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*)+$/.test(v) && !v.endsWith(".lock"), says: "a branch that starts with jumpstart/" };
 const labels = { ok: (v) => Array.isArray(v) && v.every((l) => Object.hasOwn(LABELS, l)), says: `some of ${Object.keys(LABELS).join(", ")}` };
 
-export const read = (event) => take(event, {
+/** With close, the number of a pull request of its own, it closes that one and body says why. */
+export const read = (event) => take(event, event?.close !== undefined ? { repository: kinds.repository, close: kinds.number, body: kinds.body } : {
   repository: kinds.repository, branch, commit: kinds.commit, files, title: kinds.title, body: kinds.body, "labels?": labels, "replaces?": kinds.number,
 });
 
 /** A token changes workflow files only when this pull request does. */
-export const permissions = ({ files }) => ({ contents: "write", pull_requests: "write", ...(files.some((f) => WORKFLOW.test(f.path)) ? { workflows: "write" } : {}) });
+export const permissions = ({ files = [] }) => ({ contents: "write", pull_requests: "write", ...(files.some((f) => WORKFLOW.test(f.path)) ? { workflows: "write" } : {}) });
 
 /** A workflow without the releases of Jumpstart's workflows that it names. */
 const unpinned = (text) => text.replace(/((?:uses:\s*["']?jumpstartsf\/reusable-workflows\/\.github\/workflows\/[\w.-]+\.ya?ml@)|(?:repository:\s*jumpstartsf\/reusable-workflows\s+ref:\s*))v\d+(?:\.\d+\.\d+)?(?![\w.-])/g, "$1");
 
-export async function work({ api, or, org, bot }, input) {
+// Someone else's commit makes a branch theirs. A merge from main doesn't.
+const ours = (bot, commits) => commits.every((c) => c.author?.login === bot || (c.parents?.length ?? 0) > 1);
+
+async function shut({ api }, pull, why) {
+  await api("POST", `/issues/${pull.number}/comments`, { body: why });
+  await api("PATCH", `/pulls/${pull.number}`, { state: "closed" });
+}
+
+async function close(use, { close: number, body }) {
+  const pull = await use.api("GET", `/pulls/${number}`).catch(use.or(404, null));
+  if (pull?.user?.login !== use.bot) refuse(`#${number} isn't a pull request this opened.`);
+  const done = { number, url: pull.html_url, closed: false };
+  if (pull.state !== "open") return done;
+  const commits = await use.api("GET", `/pulls/${number}/commits?per_page=100`);
+  if (commits.length === 100 || !ours(use.bot, commits)) refuse(`Someone else pushed to #${number}, so it's theirs now.`);
+  await shut(use, pull, body);
+  return { ...done, closed: true };
+}
+
+export async function work(use, input) {
+  if (input.close) return close(use, input);
+  const { api, or, org, bot } = use;
   const { repository, branch, commit, title, body, files } = input;
   const { default_branch: main } = await api("GET", "");
   // Built on main as it is or was, so nothing else rides along.
@@ -38,10 +60,8 @@ export async function work({ api, or, org, bot }, input) {
     if (now?.type !== "file" || unpinned(Buffer.from(now.content, "base64").toString()) !== unpinned(f.content)) refuse(`In ${f.path}, only the release of Jumpstart's workflows may change.`);
   }
 
-  // Someone else's commit makes the branch theirs. A merge from main doesn't.
-  const ours = (commits) => commits.every((c) => c.author?.login === bot || (c.parents?.length ?? 0) > 1);
   const before = await api("GET", `/compare/${encodeURIComponent(main)}...${encodeURIComponent(branch)}?per_page=100`).catch(or(404, null));
-  if (before && (before.total_commits > 100 || !ours(before.commits))) refuse(`Someone else pushed to ${branch}, so it's theirs now.`);
+  if (before && (before.total_commits > 100 || !ours(bot, before.commits))) refuse(`Someone else pushed to ${branch}, so it's theirs now.`);
 
   const base = await api("GET", `/git/commits/${commit}`);
   const tree = await api("POST", "/git/trees", { base_tree: base.tree.sha, tree: files.map((f) => ({ path: f.path, mode: "100644", type: "blob", ...(f.content === null ? { sha: null } : { content: f.content }) })) });
@@ -57,10 +77,7 @@ export async function work({ api, or, org, bot }, input) {
 
   if (input.replaces && input.replaces !== pull.number) {
     const old = await api("GET", `/pulls/${input.replaces}`);
-    if (old.state === "open" && old.user?.login === bot) {
-      await api("POST", `/issues/${old.number}/comments`, { body: `#${pull.number} has everything this one does, so this isn't needed.` });
-      await api("PATCH", `/pulls/${old.number}`, { state: "closed" });
-    }
+    if (old.state === "open" && old.user?.login === bot) await shut(use, old, `#${pull.number} has everything this one does, so this isn't needed.`);
   }
   return { number: pull.number, url: pull.html_url, commit: sha, opened: !open };
 }

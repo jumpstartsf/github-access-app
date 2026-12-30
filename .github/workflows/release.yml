@@ -5,6 +5,7 @@
 # major one, anything else a patch. fix(security): goes to clients without waiting for
 # the weekly update.
 name: release
+run-name: Release ${{ github.event.workflow_run.head_sha }}
 
 on:
   workflow_run:
@@ -28,15 +29,28 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/dev.yml
+    secrets: inherit # the dev environment's account ID, so these public logs hide it
     with:
       commit: ${{ github.event.workflow_run.head_sha }}
       deploy: true
 
-  release:
+  version:
     needs: dev
     uses: jumpstartsf/reusable-workflows/.github/workflows/semver-release.yml@v1
-    # The key is a secret of the release environment.
-    secrets: inherit
     with:
-      app_client_id: Iv23liaqgh9mNNEOQrsC # jumpstart-release
       commit: ${{ github.event.workflow_run.head_sha }}
+      tag: false
+
+  # Jumpstart's own copy of the service creates the tag, so no GitHub key is here.
+  release:
+    needs: version
+    if: needs.version.outputs.version != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: jumpstartsf/reusable-workflows/.github/workflows/release-publish.yml@v1
+    secrets: inherit # the release environment's account ID
+    with:
+      version: ${{ needs.version.outputs.version }}
+      commit: ${{ needs.version.outputs.commit }}
+      move_major: true

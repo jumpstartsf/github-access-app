@@ -53,6 +53,27 @@ test("leaves a branch someone pushed to, and someone else's pull request", async
   spent();
 });
 
+test("closes one of its own, says why, and does it once", async () => {
+  await open();
+  const close = (number, more) => call("open_pull_request", { repository: "infra", close: number, body: "Not needed any more.", ...more });
+  r.posts = [];
+  assert.deepEqual(await close(1), { number: 1, url: "https://github.com/acme/infra/pull/1", closed: true });
+  assert.deepEqual([r.pulls[0].state, r.posts], ["closed", ["POST /issues/1/comments", "PATCH /pulls/1"]]);
+  assert.equal((await close(1)).closed, false);
+
+  r.refs.set("heads/dan", r.commit({ x: "1" }, { on: [main] }));
+  r.pull({ head: "dan" }, "dan");
+  await open({ branch: "jumpstart/other" });
+  r.refs.set("heads/jumpstart/other", r.commit({ [CONFIG]: "mine" }, { on: [r.refs.get("heads/jumpstart/other")] }));
+  r.posts = [];
+  await assert.rejects(close(2), /isn't a pull request this opened/);
+  await assert.rejects(close(3), /Someone else pushed to #3/);
+  await assert.rejects(close(9), /isn't a pull request this opened/);
+  await assert.rejects(close(3, { files: [] }), /doesn't take files/);
+  nothing();
+  spent();
+});
+
 test("in a workflow, only the release of Jumpstart's workflows may change", async () => {
   const at = (content, path = WORKFLOW) => open({ files: [{ path, content }] });
   for (const [content, path] of [[PLAN("v1.1.0", "  steal:\n    runs-on: x\n")], [PLAN("main")], [PLAN("v1.1.0").replace("jumpstartsf", "evil")], [PLAN("v1.1.0").replace("terraform-plan", "other")], [null], [PLAN("v1.1.0"), ".github/workflows/new.yml"]]) {

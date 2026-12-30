@@ -14,7 +14,7 @@ runs:
       run: |
         set -euo pipefail
         umask 077
-        [[ "${AWS_ACCOUNT_ID:-}" =~ ^[0-9]{12}$ ]] || { echo "::error::The dev environment has no AWS_ACCOUNT_ID variable. Jumpstart's infra sets it."; exit 1; }
+        [[ "${AWS_ACCOUNT_ID:-}" =~ ^[0-9]{12}$ ]] || { echo "::error::The dev environment has no AWS_ACCOUNT_ID. Jumpstart's infra sets it."; exit 1; }
         file="$RUNNER_TEMP/aws-identity"
         curl -sSf --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
           "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -re .value > "$file"

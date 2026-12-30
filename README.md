@@ -22,7 +22,7 @@ functions sit in front of it, one per job:
 | --- | --- | --- |
 | `read_settings` | A token that reads the organization's settings and repos | Terraform plans, drift checks |
 | `change_settings` | A token that changes them. The only one with admin | Terraform applies on `main` |
-| `open_pull_request` | No token. It opens the pull request, or updates it | Bots that keep a repo up to date |
+| `open_pull_request` | No token. It opens the pull request, updates it or closes it | Bots that keep a repo up to date |
 | `tag_release` | No token. It tags the release and publishes it | The workflow that releases |
 
 - **AWS decides who may call what.** A caller is an IAM role, and it gets
@@ -92,6 +92,8 @@ aws lambda invoke --function-name aws-mgmt-github-access-tag-release-fn --qualif
 | `commit` | The commit of the default branch to build on |
 | `files` | `[{ "path": "a.txt", "content": "..." }]`, with `null` for a file to delete |
 | `labels`, `replaces` | Optional: `High Priority` or `Security`, and the number of an older pull request of its own to close |
+
+To close a pull request it opened, send only `repository`, `close` with its number, and `body` with the reason.
 
 | `tag_release` | |
 | --- | --- |
