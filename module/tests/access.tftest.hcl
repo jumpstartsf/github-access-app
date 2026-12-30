@@ -88,3 +88,39 @@ run "unknown_function" {
   variables { functions = { everything = {} } }
   expect_failures = [var.functions]
 }
+
+run "jobs_share_a_role_for_one_function" {
+  variables {
+    functions = {
+      read_settings = { callers = ["plan-role"] }
+      tag_release   = { jobs = ["repo:acme/web:environment:release", "repo:acme@1/api@2:environment:release"] }
+    }
+  }
+  assert {
+    condition     = keys(aws_iam_role.job) == ["tag_release"] && aws_iam_role.job["tag_release"].name == "aws-mgmt-github-access-tag-release-job-role"
+    error_message = "Only a function with jobs gets a role for them."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role.job["tag_release"].assume_role_policy).Statement[0].Condition == { StringEquals = {
+      "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+      "token.actions.githubusercontent.com:sub" = ["repo:acme/web:environment:release", "repo:acme@1/api@2:environment:release"]
+    } }
+    error_message = "The role trusts those jobs and no others."
+  }
+  assert {
+    condition     = length(jsondecode(aws_iam_role_policy.job["tag_release"].policy).Statement) == 1 && jsondecode(aws_iam_role_policy.job["tag_release"].policy).Statement[0].Action == "lambda:InvokeFunction"
+    error_message = "The role calls its function and does nothing else."
+  }
+}
+
+run "jobs_of_pull_requests" {
+  command = plan
+  variables { functions = { tag_release = { jobs = ["repo:acme/web:pull_request"] } } }
+  expect_failures = [var.functions]
+}
+
+run "jobs_with_a_wildcard" {
+  command = plan
+  variables { functions = { tag_release = { jobs = ["repo:acme/*:environment:release"] } } }
+  expect_failures = [var.functions]
+}

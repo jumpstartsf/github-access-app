@@ -12,3 +12,8 @@ output "key_aliases" {
   description = "Where setup/import-key.sh loads the app's key, oldest first."
   value       = [for k in var.keys : aws_kms_alias.this[k].name]
 }
+
+output "job_roles" {
+  description = "For each function with jobs, the ARN of the role they sign in to AWS with."
+  value       = { for f, r in aws_iam_role.job : f => r.arn }
+}

@@ -27,6 +27,7 @@ locals {
   callers = { for c in flatten([
     for f, v in var.functions : [for role in v.callers : { function = f, role = role }]
   ]) : "${c.function}/${c.role}" => c }
+  jobs = { for f, v in var.functions : f => v.jobs if length(v.jobs) > 0 }
 }
 
 # ---- The key -------------------------------------------------------------------
@@ -212,6 +213,41 @@ resource "aws_iam_role_policy" "caller" {
       Effect   = "Allow"
       Action   = "lambda:InvokeFunction"
       Resource = aws_lambda_alias.live[each.value.function].arn
+    }]
+  })
+}
+
+# GitHub Actions jobs share a role for each function, which can do nothing else.
+resource "aws_iam_role" "job" {
+  for_each             = local.jobs
+  name                 = "${var.name}-${local.slugs[each.key]}-job-role"
+  description          = "GitHub Actions jobs call the GitHub access app's ${local.slugs[each.key]} function with it."
+  permissions_boundary = var.permissions_boundary
+  tags                 = var.tags
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Federated = "arn:${local.partition}:iam::${local.account_id}:oidc-provider/token.actions.githubusercontent.com" }
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Condition = { StringEquals = {
+        "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        "token.actions.githubusercontent.com:sub" = each.value
+      } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "job" {
+  for_each = local.jobs
+  name     = "call"
+  role     = aws_iam_role.job[each.key].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = aws_lambda_alias.live[each.key].arn
     }]
   })
 }
