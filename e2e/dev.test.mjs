@@ -89,19 +89,26 @@ test("a caller can't ask for more", async () => {
 const repo = `/repos/${ORG}/${REPO}`;
 const main = async () => (await github(read, "GET", `${repo}/git/ref/heads/main`)).body.object.sha;
 
-test("open-pull-request opens one, updates it, and leaves it to a person", async () => {
+test("open-pull-request opens one, updates it, closes it, and leaves a person's branch alone", async () => {
   const branch = "jumpstart/e2e", commit = await main();
-  await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // left by a run that was cut off
+  const close = async (number) => (await invoke("changes", "open-pull-request", { repository: REPO, close: number, body: "The test is over." })).body;
   const send = (text, more) => invoke("changes", "open-pull-request", {
     repository: REPO, branch, commit, title: "Test: a pull request by the dev copy", body: "github-access-app's tests opened this, and delete its branch when they are done.", files: [{ path: "e2e.txt", content: text }], ...more,
   });
+  await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // left by a run that was cut off
   try {
-    const first = await send("one\n");
+    let first = await send("one\n");
+    if (first.body?.opened === false) { // that run's pull request
+      assert.ok((await close(first.body.number))?.closed);
+      first = await send("one\n");
+    }
     assert.ok(first.body?.opened, first.error);
     const second = await send(`${new Date().toISOString()}\n`);
     assert.deepEqual([second.body?.number, second.body?.opened], [first.body.number, false], second.error);
     assert.equal(await main(), commit, "main moved");
     assert.equal(second.body.token, undefined);
+    assert.equal((await close(first.body.number))?.closed, true);
+    assert.equal((await close(first.body.number))?.closed, false, "it was closed already");
 
     // Someone else's commit makes the branch theirs. The settings token stands in for a person: it's
     // the same app, so the commit names another author.
@@ -110,7 +117,7 @@ test("open-pull-request opens one, updates it, and leaves it to a person", async
     assert.equal((await github(change, "PATCH", `${repo}/git/refs/heads/${branch}`, { sha: theirs })).status, 200);
     assert.match((await send("three\n")).error, /Someone else pushed/);
   } finally {
-    await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // closes the pull request too
+    await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`);
   }
 });
 
