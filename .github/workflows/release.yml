@@ -1,0 +1,42 @@
+# After every merge that passed CI: deploys it to the dev copy, tests that against the
+# real GitHub and AWS, and only then releases it. A failed test means no release.
+#
+# The version comes from the pull request's title: feat: is a minor release, feat!: a
+# major one, anything else a patch. fix(security): goes to clients without waiting for
+# the weekly update.
+name: release
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One at a time, because there is one dev copy. Every merge gets its turn.
+concurrency:
+  group: dev-copy
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  dev:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/dev.yml
+    with:
+      commit: ${{ github.event.workflow_run.head_sha }}
+      deploy: true
+
+  release:
+    needs: dev
+    uses: jumpstartsf/reusable-workflows/.github/workflows/semver-release.yml@v1
+    # The key is a secret of the release environment.
+    secrets: inherit
+    with:
+      app_client_id: Iv23liaqgh9mNNEOQrsC # jumpstart-release
+      commit: ${{ github.event.workflow_run.head_sha }}
