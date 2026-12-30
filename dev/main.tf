@@ -46,6 +46,8 @@ module "access" {
     change_settings    = { callers = ["aws-dev-github-access-test-apply-role"] }
     open_pull_request  = { callers = ["aws-dev-github-access-test-changes-role"] }
     merge_pull_request = { callers = ["aws-dev-github-access-test-changes-role"] }
+    read_activity      = { callers = ["aws-dev-github-access-test-monitor-role"] }
+    move_waiting_jobs  = { callers = ["aws-dev-github-access-test-monitor-role"] }
     tag_release        = { callers = ["aws-dev-github-access-test-release-role"] }
   }
   only_repositories    = ["github-access-app-test"]

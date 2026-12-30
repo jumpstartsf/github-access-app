@@ -20,6 +20,8 @@ locals {
     read_settings      = "Gives a token that reads the organization's settings and repos, for Terraform plans."
     change_settings    = "Gives a token that changes the organization's settings and repos, for Terraform applies."
     manage_runners     = "Gives a token that adds and removes the organization's self-hosted runners, for the machines that run them."
+    read_activity      = "Gives a token that reads runs, pull requests, code, runners and billing, for a service that watches them."
+    move_waiting_jobs  = "Asks a repo's own workflow to run a waiting run's jobs on GitHub's runners. Gives no token."
     open_pull_request  = "Opens a pull request on a jumpstart/ branch, updates it, or closes it. Gives no token, and can't merge."
     merge_pull_request = "Merges a pull request that open_pull_request opened, once every check has passed."
     tag_release        = "Tags and publishes a release of a commit on main, or of an approved hotfix. Gives no token."
@@ -30,8 +32,8 @@ locals {
     for f, v in var.functions : [for role in v.callers : { function = f, role = role }]
   ]) : "${c.function}/${c.role}" => c }
   jobs = { for f, v in var.functions : f => v.jobs if length(v.jobs) > 0 }
-  # merge_pull_request's partners are the same ones (variables.tf).
-  partners          = try(var.functions["open_pull_request"].partners, [])
+  # Every function that takes partners has the same ones (variables.tf).
+  partners          = try([for v in values(var.functions) : v.partners if length(v.partners) > 0][0], [])
   partner_functions = [for f, v in var.functions : f if length(v.partners) > 0]
   machines          = try(var.functions["manage_runners"].machines, {})
 
@@ -285,7 +287,7 @@ resource "aws_iam_role_policy" "job" {
 resource "aws_iam_role" "partner" {
   count                = length(local.partners) > 0 ? 1 : 0
   name                 = "${var.name}-partner-role"
-  description          = "Partners open pull requests through the GitHub access app with it${contains(local.partner_functions, "merge_pull_request") ? ", merge those that passed every check," : ","} and can do nothing else."
+  description          = "Partners call the GitHub access app with it: ${join(", ", [for f in local.partner_functions : local.slugs[f]])}. It can do nothing else."
   max_session_duration = 3600
   permissions_boundary = var.permissions_boundary
   tags                 = var.tags

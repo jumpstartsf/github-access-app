@@ -32,9 +32,10 @@ variable "functions" {
                <name>-<function>-job-role, and need GitHub's OIDC provider in this account.
       partners One role each in another company's account, such as a service that keeps your
                repos up to date, with the external ID it uses for you. They share a role
-               made for them, <name>-partner-role. Only open_pull_request takes them,
-               because it gives no token and can't merge. Give merge_pull_request the
-               same partners to also let them merge what they opened there.
+               made for them, <name>-partner-role. Only four functions take them, and each
+               you leave out is one they can't call: read_activity gives them a token that
+               can only read, open_pull_request and move_waiting_jobs give none, and neither
+               does merge_pull_request, which also needs open_pull_request.
       machines Machines outside AWS, by name, each with the certificate it printed when
                clients/machine.py made its key. They sign in with it (IAM Roles Anywhere) and
                share a role made for them, <name>-machine-role. Only manage_runners takes them.
@@ -51,8 +52,8 @@ variable "functions" {
   default = {}
 
   validation {
-    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "manage_runners", "open_pull_request", "merge_pull_request", "tag_release"], f)])
-    error_message = "functions takes read_settings, change_settings, manage_runners, open_pull_request, merge_pull_request and tag_release."
+    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "manage_runners", "read_activity", "open_pull_request", "merge_pull_request", "move_waiting_jobs", "tag_release"], f)])
+    error_message = "functions takes read_settings, change_settings, manage_runners, read_activity, open_pull_request, merge_pull_request, move_waiting_jobs and tag_release."
   }
 
   validation {
@@ -62,14 +63,19 @@ variable "functions" {
   }
 
   validation {
-    condition     = alltrue([for f, v in var.functions : contains(["open_pull_request", "merge_pull_request"], f) || length(v.partners) == 0])
-    error_message = "Only open_pull_request and merge_pull_request take partners. The other functions give a token, or release."
+    condition     = alltrue([for f, v in var.functions : contains(["read_activity", "open_pull_request", "merge_pull_request", "move_waiting_jobs"], f) || length(v.partners) == 0])
+    error_message = "Only read_activity, open_pull_request, merge_pull_request and move_waiting_jobs take partners. The other functions give a token that can do more, or release."
   }
 
   validation {
     # They share one role.
-    condition     = try(length(var.functions["merge_pull_request"].partners), 0) == 0 || try(jsonencode(var.functions["merge_pull_request"].partners) == jsonencode(var.functions["open_pull_request"].partners), false)
-    error_message = "merge_pull_request's partners must be the same as open_pull_request's, or none."
+    condition     = length(distinct([for v in values(var.functions) : jsonencode(v.partners) if length(v.partners) > 0])) <= 1
+    error_message = "Functions that take partners must all have the same ones, or none."
+  }
+
+  validation {
+    condition     = try(length(var.functions["merge_pull_request"].partners), 0) == 0 || try(length(var.functions["open_pull_request"].partners), 0) > 0
+    error_message = "merge_pull_request merges only what open_pull_request opened, so its partners need that function too."
   }
 
   validation {

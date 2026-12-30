@@ -10,7 +10,7 @@ const gives = (what) => Object.entries(FUNCTIONS).filter(([, f]) => f.gives === 
 
 test("each token holds its function's permissions and nothing else", async () => {
   for (const [name, { permissions }] of gives("token")) {
-    const w = world({ permissions: { ...all, organization_self_hosted_runners: "write", issues: "write" } });
+    const w = world({ permissions: { ...all, organization_self_hosted_runners: "write", pull_requests: "write", issues: "write" } });
     const made = await run({}, env(name), w.options);
     assert.deepEqual(made.permissions, { metadata: "read", ...permissions });
     assert.deepEqual(w.tokens.get(made.token).permissions, made.permissions);

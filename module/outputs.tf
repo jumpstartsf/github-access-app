@@ -19,7 +19,7 @@ output "job_roles" {
 }
 
 output "partner_role" {
-  description = "The ARN of the role partners open pull requests with, or null without partners."
+  description = "The ARN of the role partners call their functions with, or null without partners."
   value       = one(aws_iam_role.partner[*].arn)
 }
 

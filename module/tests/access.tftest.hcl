@@ -75,10 +75,14 @@ run "before_there_is_an_app" {
 run "every_function" {
   variables {
     functions = {
-      read_settings     = { callers = ["plan-role"] }
-      change_settings   = { callers = ["apply-role"] }
-      open_pull_request = { callers = ["api-role", "access-role"] }
-      tag_release       = { callers = ["release-role"] }
+      read_settings      = { callers = ["plan-role"] }
+      change_settings    = { callers = ["apply-role"] }
+      open_pull_request  = { callers = ["api-role", "access-role"] }
+      tag_release        = { callers = ["release-role"] }
+      manage_runners     = {}
+      read_activity      = {}
+      merge_pull_request = {}
+      move_waiting_jobs  = {}
     }
   }
   assert {
@@ -175,7 +179,42 @@ run "nobody_merges_what_they_cant_open" {
   expect_failures = [var.functions]
 }
 
-run "partners_never_get_a_token" {
+run "a_partner_may_only_watch" {
+  variables {
+    functions = {
+      read_activity     = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] }
+      move_waiting_jobs = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] }
+      open_pull_request = { callers = ["plan-role"] }
+    }
+  }
+  assert {
+    condition     = toset(jsondecode(aws_iam_role_policy.partner[0].policy).Statement[0].Resource) == toset([for f in ["read_activity", "move_waiting_jobs"] : aws_lambda_alias.live[f].arn])
+    error_message = "A function without partners isn't one they can call."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.partner[0].assume_role_policy).Statement[*].Principal.AWS == ["arn:aws:iam::999999999999:role/upkeep-role"]
+    error_message = "The partner's one role gets in without open_pull_request too."
+  }
+}
+
+run "partners_are_the_same_everywhere" {
+  command = plan
+  variables {
+    functions = {
+      open_pull_request = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] }
+      read_activity     = { partners = [{ role_arn = "arn:aws:iam::888888888888:role/other-role", external_id = "partner-acme-0002" }] }
+    }
+  }
+  expect_failures = [var.functions]
+}
+
+run "partners_merge_nothing_without_opening" {
+  command = plan
+  variables { functions = { merge_pull_request = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] } } }
+  expect_failures = [var.functions]
+}
+
+run "partners_never_get_a_token_that_can_write" {
   command = plan
   variables { functions = { change_settings = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] } } }
   expect_failures = [var.functions]

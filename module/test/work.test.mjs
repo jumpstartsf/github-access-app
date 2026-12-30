@@ -13,7 +13,7 @@ beforeEach(() => {
   r = repo();
   main = r.commit({ [CONFIG]: "a: 1\n", [WORKFLOW]: PLAN("v1.0.0"), "old.txt": "x" });
   r.refs.set("heads/main", main);
-  w = world({ permissions: { contents: "write", pull_requests: "write", workflows: "write", members: "write", actions: "read" }, repo: r });
+  w = world({ permissions: { contents: "write", pull_requests: "write", workflows: "write", members: "write", actions: "read", deployments: "write" }, repo: r });
 });
 const call = (name, event, env = {}) => run(event, { FUNCTION: name, ORG: "acme", APP_ID: "123", KEYS: "new", ...env }, w.options);
 const open = (more) => call("open_pull_request", { repository: "infra", branch: "jumpstart/updates", commit: main, title: "Update", body: "Why", files: [{ path: CONFIG, content: "a: 2\n" }], ...more });
@@ -299,4 +299,27 @@ test("a hotfix is the latest release plus the fix, and nothing else", async () =
 test("a release takes only what it knows", async () => {
   for (const more of [{ tag: "v1" }, { tag: "v01.0.0" }, { tag: "1.0.0" }, { commit: "main" }, { hotfix: "1" }, { force: true }]) await assert.rejects(tag(more), { name: "RefusedError" }, JSON.stringify(more));
   assert.equal(w.requests.length, 0);
+});
+
+// ---- move_waiting_jobs
+
+const move = (more) => call("move_waiting_jobs", { repository: "infra", run: 7, ...more });
+
+test("asks the repo's own workflow to move a waiting run, and can't start anything else", async () => {
+  r.waiting.set(7, {});
+  assert.deepEqual(await move(), { run: 7, url: "https://github.com/acme/infra/actions/runs/7", asked: true });
+  assert.deepEqual(r.posts, ["POST /deployments"]);
+  const [{ ref, task, environment, payload, auto_merge }] = r.deployments;
+  assert.deepEqual({ ref, task, environment, payload, auto_merge }, { ref: "main", task: "jumpstart-runner-fallback", environment: "runner-fallback", payload: { run_id: 7 }, auto_merge: false });
+  for (const more of [{ task: "deploy" }, { ref: "other" }, { payload: {} }]) await assert.rejects(move(more), /doesn't take/);
+  assert.equal(r.posts.length, 1);
+  spent();
+});
+
+test("leaves a run that is over, or that moved already", async () => {
+  r.waiting.set(7, { status: "completed" }).set(8, { run_attempt: 2 });
+  for (const run of [7, 8]) assert.equal((await move({ run })).asked, false);
+  await assert.rejects(move({ run: 9 }), /There is no run 9/);
+  await assert.rejects(move({ run: "7" }), /run must be a number/);
+  nothing();
 });

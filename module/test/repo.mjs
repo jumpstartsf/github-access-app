@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 const BOT = "acme-jumpstart[bot]";
 
 export function repo(name = "infra") {
-  const r = { name, objects: new Map(), refs: new Map(), pulls: [], releases: [], reviews: {}, rights: {}, approvals: 1, runs: null, state: "clean", teams: ["team-security"], posts: [] };
+  const r = { name, objects: new Map(), refs: new Map(), pulls: [], releases: [], reviews: {}, rights: {}, approvals: 1, runs: null, state: "clean", teams: ["team-security"], posts: [], waiting: new Map(), deployments: [] };
   const put = (object) => { const sha = createHash("sha1").update(JSON.stringify(object)).digest("hex"); r.objects.set(sha, { ...object, sha }); return sha; };
   let clock = 0;
   /** A commit of a person's or the app's own. files replaces what the parent had. */
@@ -25,7 +25,7 @@ export function repo(name = "infra") {
   r.answer = (method, path, body, may) => {
     const url = new URL(`https://x${path}`), at = decodeURIComponent(url.pathname), q = url.searchParams;
     if (method !== "GET") {
-      const wants = /^\/(pulls|labels|issues)/.test(at) ? "pull_requests" : "contents";
+      const wants = /^\/(pulls|labels|issues)/.test(at) ? "pull_requests" : at === "/deployments" ? "deployments" : "contents";
       if (may[wants] !== "write") return no(403, "Resource not accessible by integration");
       r.posts.push(`${method} ${at}`);
     }
@@ -45,6 +45,7 @@ export function repo(name = "infra") {
       if (at === "/git/matching-refs/tags/v") return [200, [...r.refs].filter(([k]) => k.startsWith("tags/v")).map(([k, sha]) => ({ ref: `refs/${k}`, object: { sha, type: r.objects.get(sha).object ? "tag" : "commit" } }))];
       if (at === "/pulls") return [200, r.pulls.filter((p) => p.state === "open" && `acme:${p.head.ref}` === q.get("head"))];
       if ((m = /^\/pulls\/(\d+)$/.exec(at))) { const p = r.pulls[m[1] - 1]; return p ? [200, { ...p, head: { ...p.head, sha: p.head.sha }, mergeable_state: r.state }] : no(); }
+      if ((m = /^\/actions\/runs\/(\d+)$/.exec(at))) { const run = r.waiting.get(Number(m[1])); return may.actions !== "read" ? no(403) : run ? [200, { id: Number(m[1]), run_attempt: 1, status: "queued", html_url: `https://github.com/acme/${name}/actions/runs/${m[1]}`, ...run }] : no(); }
       if (at === "/actions/runs") return may.actions === "read" ? [200, { workflow_runs: (r.runs ?? ["completed"]).map((status) => ({ status })) }] : no(403);
       if ((m = /^\/pulls\/(\d+)\/reviews$/.exec(at))) return [200, r.reviews[m[1]] ?? []];
       if ((m = /^\/pulls\/(\d+)\/commits$/.exec(at))) { const main = r.history(r.refs.get("heads/main")); return [200, r.history(r.pulls[m[1] - 1].head.sha).filter((c) => !main.includes(c)).map(shown)]; }
@@ -78,6 +79,7 @@ export function repo(name = "infra") {
       r.pulls[m[1] - 1].asked = body.team_reviewers;
       return [201, {}];
     }
+    if (at === "/deployments") { r.deployments.push(body); return [201, { id: 1 }]; }
     if (at === "/releases") { r.releases.push({ ...body, html_url: `https://github.com/acme/${name}/releases/tag/${body.tag_name}` }); return [201, r.releases.at(-1)]; }
     return no();
   };

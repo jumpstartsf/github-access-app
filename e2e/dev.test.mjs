@@ -71,10 +71,12 @@ test("AWS refuses a function to anyone but its own caller", async () => {
   assert.ok((await invoke("changes", "tag-release")).denied);
   assert.ok((await invoke("release", "open-pull-request")).denied);
   assert.ok((await invoke("release", "merge-pull-request")).denied);
+  for (const name of ["read-settings", "change-settings", "open-pull-request", "merge-pull-request", "tag-release"]) assert.ok((await invoke("monitor", name)).denied, name);
+  for (const name of ["read-activity", "move-waiting-jobs"]) assert.ok((await invoke("plan", name)).denied, name);
 });
 
 test("a caller can't sign with the key itself", async () => {
-  for (const role of ["plan", "apply", "changes", "release"]) {
+  for (const role of ["plan", "apply", "changes", "release", "monitor"]) {
     const r = await aws(role, "kms", "sign", "--region", process.env.AWS_REGION, "--key-id", "alias/aws-dev-github-access-1-kms", "--message", "eA==", "--signing-algorithm", "RSASSA_PKCS1_V1_5_SHA_256");
     assert.ok(!r.ok && /AccessDenied/.test(r.out), r.out);
   }
@@ -91,7 +93,7 @@ test("a machine outside AWS gets a token that has runners, and nothing else", as
   } finally {
     await github(token, "DELETE", "/installation/token");
   }
-  for (const role of ["plan", "apply", "changes", "release", "machine"]) assert.ok((await invoke(role, "manage-runners")).denied, `${role} can ask for one too`);
+  for (const role of ["plan", "apply", "changes", "release", "machine", "monitor"]) assert.ok((await invoke(role, "manage-runners")).denied, `${role} can ask for one too`);
 });
 
 test("a caller can't ask for more", async () => {
@@ -167,6 +169,51 @@ test("merge-pull-request merges its own one only after its checks", async () => 
     assert.equal(Buffer.from(file.content, "base64").toString(), text);
   } finally {
     await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`);
+  }
+});
+
+test("read-activity sees what a service that watches needs, and changes nothing", async () => {
+  const { token } = (await invoke("monitor", "read-activity")).body;
+  try {
+    for (const path of [`${repo}/actions/runs?per_page=1`, `${repo}/pulls?per_page=1`, `${repo}/contents/README.md`, `/orgs/${ORG}/actions/runners?per_page=1`, `/organizations/${ORG}/settings/billing/usage`]) {
+      assert.equal((await github(token, "GET", path)).status, 200, path);
+    }
+    for (const [method, path, body] of [
+      ["PUT", `${repo}/contents/refused.txt`, { message: "This must fail", content: "eA==" }],
+      ["POST", `${repo}/deployments`, { ref: "main", required_contexts: [] }],
+      ["POST", `/orgs/${ORG}/actions/runners/registration-token`],
+      ["PATCH", repo, { has_wiki: false }],
+    ]) assert.ok(REFUSED.includes((await github(token, method, path, body)).status), `${method} ${path} went through`);
+  } finally {
+    await github(token, "DELETE", "/installation/token");
+  }
+});
+
+// The test repo's waiting.yml asks for a machine that doesn't exist, until its second attempt.
+test("move-waiting-jobs gets a run that waits for a machine done on GitHub's runners", async () => {
+  const branch = "jumpstart/e2e-waiting", { token } = (await invoke("monitor", "read-activity")).body;
+  const until = async (what, seconds, look) => {
+    for (const end = Date.now() + seconds * 1000; Date.now() < end; await new Promise((done) => setTimeout(done, 3_000))) { const found = await look(); if (found) return found; }
+    assert.fail(`${what} didn't happen within ${seconds} seconds`);
+  };
+  await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // left by a run that was cut off
+  let number;
+  try {
+    const made = await invoke("changes", "open-pull-request", {
+      repository: REPO, branch, commit: await main(), title: "Test: a run that waits for a machine", body: "github-access-app's tests opened this, and close it.", files: [{ path: "e2e-waiting.txt", content: `${new Date().toISOString()}\n` }],
+    });
+    assert.ok(made.body?.opened, made.error);
+    number = made.body.number;
+    const run = await until("The run", 60, async () => (await github(token, "GET", `${repo}/actions/workflows/waiting.yml/runs?head_sha=${made.body.commit}`)).body.workflow_runs?.[0]);
+    const asked = await invoke("monitor", "move-waiting-jobs", { repository: REPO, run: run.id });
+    assert.equal(asked.body?.asked, true, asked.error);
+    const done = await until("The move", 180, async () => { const r = (await github(token, "GET", `${repo}/actions/runs/${run.id}`)).body; return r.run_attempt === 2 && r.status === "completed" && r; });
+    assert.equal(done.conclusion, "success");
+    assert.equal((await invoke("monitor", "move-waiting-jobs", { repository: REPO, run: run.id })).body?.asked, false);
+    assert.match((await invoke("monitor", "move-waiting-jobs", { repository: OFF_LIMITS, run: run.id })).refused, /isn't allowed to work on/);
+  } finally {
+    if (number) await invoke("changes", "open-pull-request", { repository: REPO, close: number, body: "The test is over." });
+    await Promise.all([github(change, "DELETE", `${repo}/git/refs/heads/${branch}`), github(token, "DELETE", "/installation/token")]);
   }
 });
 
