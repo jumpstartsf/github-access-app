@@ -67,4 +67,4 @@ jobs:
           set -euo pipefail
           terraform -chdir=dev/setup-page destroy -no-color -auto-approve -lock-timeout=5m
           # The page saved this, so Terraform doesn't know it.
-          aws ssm delete-parameter --name /aws-dev-github-access-new/app-id 2> error.txt || grep -q ParameterNotFound error.txt || { cat error.txt; exit 1; }
+          aws ssm delete-parameter --name /github-access/aws-dev-github-access-new/app-id 2> error.txt || grep -q ParameterNotFound error.txt || { cat error.txt; exit 1; }
