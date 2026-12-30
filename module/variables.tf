@@ -36,6 +36,9 @@ variable "functions" {
                you leave out is one they can't call: read_activity gives them a token that
                can only read, open_pull_request and move_waiting_jobs give none, and neither
                does merge_pull_request, which also needs open_pull_request.
+      accounts IAM roles in your other AWS accounts, by ARN, such as a SIEM's in the log account.
+               They share a role made for them, <name>-siem-role, and take it on to call. Only
+               read_security and set_webhook take them.
       machines Machines outside AWS, by name, each with the certificate it printed when
                clients/machine.py made its key. They sign in with it (IAM Roles Anywhere) and
                share a role made for them, <name>-machine-role. Only manage_runners takes them.
@@ -47,13 +50,14 @@ variable "functions" {
       role_arn    = string
       external_id = string
     })), [])
+    accounts = optional(list(string), [])
     machines = optional(map(string), {})
   }))
   default = {}
 
   validation {
-    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "manage_runners", "read_activity", "open_pull_request", "merge_pull_request", "move_waiting_jobs", "tag_release"], f)])
-    error_message = "functions takes read_settings, change_settings, manage_runners, read_activity, open_pull_request, merge_pull_request, move_waiting_jobs and tag_release."
+    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "manage_runners", "read_activity", "read_security", "open_pull_request", "merge_pull_request", "move_waiting_jobs", "tag_release", "set_webhook"], f)])
+    error_message = "functions takes read_settings, change_settings, manage_runners, read_activity, open_pull_request, read_security, merge_pull_request, move_waiting_jobs, tag_release and set_webhook."
   }
 
   validation {
@@ -84,6 +88,22 @@ variable "functions" {
       can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", p.role_arn)) && can(regex("^[A-Za-z0-9+=,.@:/-]{16,1000}$", p.external_id))
     ]]))
     error_message = "Each partner needs role_arn, the ARN of one IAM role, and an external_id of 16 or more letters, digits and +=,.@:/-."
+  }
+
+  validation {
+    condition     = alltrue([for f, v in var.functions : contains(["read_security", "set_webhook"], f) || length(v.accounts) == 0])
+    error_message = "Only read_security and set_webhook take accounts."
+  }
+
+  validation {
+    # They share one role.
+    condition     = length(distinct([for v in values(var.functions) : jsonencode(v.accounts) if length(v.accounts) > 0])) <= 1
+    error_message = "read_security and set_webhook must have the same accounts, or none."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for f in values(var.functions) : [for a in f.accounts : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", a))]]))
+    error_message = "Each of a function's accounts must be the ARN of one IAM role."
   }
 
   validation {

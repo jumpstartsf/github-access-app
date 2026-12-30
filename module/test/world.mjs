@@ -2,9 +2,9 @@
 import { createVerify, generateKeyPairSync, createSign } from "node:crypto";
 import { missing } from "../src/github.mjs";
 
-export function world({ permissions = {}, installed = true, suspended = false, states = { new: "Enabled" }, generous = false, repo } = {}) {
+export function world({ permissions = {}, installed = true, suspended = false, states = { new: "Enabled" }, generous = false, repo, hook = { url: "", content_type: "form", insecure_ssl: "0" } } = {}) {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const w = { requests: [], tokens: new Map(), logs: [], signedWith: [], fail: [], deny: 0, waited: 0 };
+  const w = { requests: [], tokens: new Map(), logs: [], signedWith: [], fail: [], deny: 0, waited: 0, hook, deliveries: [] };
   w.kms = {
     describe: async (id) => {
       if (w.deny-- > 0) throw Object.assign(new Error("not allowed yet"), { name: "AccessDeniedException" });
@@ -35,6 +35,8 @@ export function world({ permissions = {}, installed = true, suspended = false, s
       w.tokens.set(token, made);
       return answer(201, { token, expires_at: "2026-12-30T06:00:00Z", permissions: made.permissions });
     }
+    if (app && path === "/app/hook/config") { if (method === "PATCH") Object.assign(w.hook, JSON.parse(body)); return answer(200, { ...w.hook, secret: w.hook.secret && "********" }); }
+    if (app && method === "GET" && path === "/app/hook/deliveries?per_page=1") return answer(200, w.deliveries.slice(0, 1));
     if (!app && method === "GET" && path.startsWith("/installation/repositories")) return answer(200, { total_count: 1 });
     if (!app && method === "GET" && path.startsWith("/orgs/acme/actions/runners?")) return w.tokens.get(bearer).permissions.organization_self_hosted_runners ? answer(200, { total_count: 0, runners: [] }) : answer(403, { message: "Resource not accessible by integration" });
     if (!app && method === "DELETE" && path === "/installation/token") { w.tokens.delete(bearer); return answer(204); }

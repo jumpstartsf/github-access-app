@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { constants, createDecipheriv, generateKeyPairSync, privateDecrypt } from "node:crypto";
 import { test } from "node:test";
-import { APP_PERMISSIONS, FUNCTIONS } from "../src/functions.mjs";
+import { APP_EVENTS, APP_PERMISSIONS, FUNCTIONS } from "../src/functions.mjs";
 import { run } from "../src/index.mjs";
 import { setup } from "../src/setup.mjs";
 import { world } from "./world.mjs";
@@ -74,7 +74,7 @@ test("GitHub gets what every function needs, and no more", async () => {
   assert.deepEqual(sent.default_permissions, APP_PERMISSIONS);
   assert.equal(sent.redirect_url, "https://abc.lambda-url.us-west-2.on.aws/created");
   assert.equal(sent.public, false);
-  assert.deepEqual([sent.hook_attributes.active, typeof sent.hook_attributes.url], [false, "string"]);
+  assert.deepEqual([sent.hook_attributes, sent.default_events], [{ url: "https://abc.lambda-url.us-west-2.on.aws/webhook", active: true }, APP_EVENTS]);
   const rank = { read: 1, write: 2 };
   for (const [name, { permissions }] of Object.entries(FUNCTIONS)) for (const [p, level] of Object.entries(permissions)) assert.ok(rank[APP_PERMISSIONS[p]] >= rank[level], `${name} needs ${p}`);
   for (const [p, level] of Object.entries(APP_PERMISSIONS)) assert.ok(Object.values(FUNCTIONS).some((f) => f.permissions[p] === level), p);

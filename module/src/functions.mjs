@@ -5,6 +5,7 @@ import * as fallback from "./fallback.mjs";
 import * as merge from "./merge.mjs";
 import * as pullRequest from "./pull-request.mjs";
 import * as release from "./release.mjs";
+import * as webhook from "./webhook.mjs";
 
 const settings = (level) => ({
   organization_administration: level,
@@ -29,6 +30,10 @@ export const FUNCTIONS = {
   // the code, and can't change anything.
   read_activity: { gives: "token", permissions: { actions: "read", contents: "read", pull_requests: "read", organization_self_hosted_runners: "read", organization_administration: "read" } },
 
+  // A SIEM: who owns the organization, which apps it has, and how its repos are protected.
+  // No code.
+  read_security: { gives: "token", permissions: { organization_administration: "read", members: "read", administration: "read" } },
+
   // These do the work themselves, and give no token. permissions is the most one
   // request can use: each gets a token for one repo, with what it needs.
   open_pull_request: { gives: "work", permissions: { contents: "write", pull_requests: "write", workflows: "write", members: "read" }, read: pullRequest.read, needs: pullRequest.permissions, work: pullRequest.work },
@@ -37,7 +42,12 @@ export const FUNCTIONS = {
   // Runs a waiting run's jobs on GitHub's runners, through the repo's own workflow.
   move_waiting_jobs: { gives: "work", permissions: fallback.permissions(), read: fallback.read, needs: fallback.permissions, work: fallback.work },
   tag_release: { gives: "work", permissions: { contents: "write", pull_requests: "read" }, read: release.read, needs: release.permissions, work: release.work },
+  // Points the app's webhook at the SIEM's receiver. It uses no permission: only the app itself may.
+  set_webhook: { gives: "work", as: "app", permissions: {}, read: webhook.read, work: webhook.work },
 };
+
+/** What the app tells its webhook about, and only a SIEM listens. */
+export const APP_EVENTS = ["member", "membership", "organization", "repository", "repository_ruleset", "branch_protection_rule", "team", "deploy_key"];
 
 /** What the one app asks for when it is created: the most any function needs. */
 export const APP_PERMISSIONS = Object.values(FUNCTIONS).reduce((all, { permissions }) => {

@@ -23,6 +23,11 @@ output "partner_role" {
   value       = one(aws_iam_role.partner[*].arn)
 }
 
+output "siem_role" {
+  description = "The ARN of the role that accounts call their functions with, or null without any."
+  value       = one(aws_iam_role.siem[*].arn)
+}
+
 output "app_id" {
   description = "The app's ID: github.app_id, or the one the setup page saved. null while there is no app."
   value       = local.app_id

@@ -33,9 +33,9 @@ test("a request can't choose permissions, repos or the function", async () => {
 });
 
 test("a function that does the work never gives a token, whatever it answers", async () => {
-  for (const [name, { permissions }] of gives("work")) {
+  for (const [name, { permissions, as }] of gives("work")) {
     const w = world({ permissions });
-    await assert.rejects(run({}, env(name), w.options), /repository must be/);
+    await assert.rejects(run({}, env(name), w.options), as === "app" ? /url must be/ : /repository must be/);
     assert.equal(w.requests.length, 0);
   }
 });
@@ -135,4 +135,30 @@ test("removing the function checks nothing", async () => {
   const w = world();
   assert.deepEqual(await run({ check: true, deploy: true, tf: { action: "delete" } }, env("read_settings"), w.options), { ok: true });
   assert.equal(w.requests.length, 0);
+});
+
+// ---- set_webhook
+
+const HOOK = { url: "https://abcdefghij0123456789.lambda-url.us-west-2.on.aws/", secret: "s".repeat(40) };
+
+test("points the app's webhook at a function, once, and never says its secret", async () => {
+  const w = world(), set = (more) => run({ ...HOOK, ...more }, env("set_webhook"), w.options);
+  assert.deepEqual(await set(), { url: HOOK.url, changed: true, last_delivery: null });
+  assert.deepEqual(w.hook, { url: HOOK.url, secret: HOOK.secret, content_type: "json", insecure_ssl: "0" });
+  w.deliveries = [{ delivered_at: "2026-12-30T12:00:00Z" }];
+  assert.deepEqual(await set({ secret: "t".repeat(40) }), { url: HOOK.url, changed: false, last_delivery: "2026-12-30T12:00:00Z" });
+  assert.equal(w.hook.secret, HOOK.secret);
+  await set({ secret: "t".repeat(40), replace: true });
+  assert.equal(w.hook.secret, "t".repeat(40));
+  assert.equal(w.tokens.size, 0);
+  assert.doesNotMatch(w.logs.join(), /ssss|tttt/);
+});
+
+test("a webhook goes to a Lambda function, and nowhere else", async () => {
+  const w = world();
+  for (const more of [{ url: "https://evil.example/" }, { url: "http://abcdefghij0123456789.lambda-url.us-west-2.on.aws/" }, { url: "https://abcdefghij0123456789.lambda-url.us-west-2.on.aws.evil.example/" }, { secret: "short" }, { insecure_ssl: "1" }]) {
+    await assert.rejects(run({ ...HOOK, ...more }, env("set_webhook"), w.options), /url must be|secret must be|doesn't take/);
+  }
+  assert.equal(w.requests.length, 0);
+  assert.deepEqual(await run({ check: true }, env("set_webhook"), w.options), { ok: true });
 });

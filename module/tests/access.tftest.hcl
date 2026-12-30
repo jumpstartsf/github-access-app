@@ -83,6 +83,8 @@ run "every_function" {
       read_activity      = {}
       merge_pull_request = {}
       move_waiting_jobs  = {}
+      read_security      = {}
+      set_webhook        = {}
     }
   }
   assert {
@@ -336,5 +338,40 @@ run "machines_only_manage_runners" {
 run "a_machine_without_a_certificate" {
   command = plan
   variables { functions = { manage_runners = { machines = { desktop = "-----BEGIN PRIVATE KEY-----" } } } }
+  expect_failures = [var.functions]
+}
+
+run "a_siem_in_another_account" {
+  variables {
+    functions = {
+      read_settings = { callers = ["plan-role"] }
+      read_security = { accounts = ["arn:aws:iam::444455556666:role/siem-collect-role"] }
+      set_webhook   = { accounts = ["arn:aws:iam::444455556666:role/siem-collect-role"] }
+    }
+  }
+  assert {
+    condition = jsondecode(aws_iam_role.siem[0].assume_role_policy).Statement == [{
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::444455556666:root" }
+      Action    = "sts:AssumeRole"
+      Condition = { ArnEquals = { "aws:PrincipalArn" = "arn:aws:iam::444455556666:role/siem-collect-role" } }
+    }]
+    error_message = "Only the SIEM's one role gets in."
+  }
+  assert {
+    condition     = toset(jsondecode(aws_iam_role_policy.siem[0].policy).Statement[0].Resource) == toset([for f in ["read_security", "set_webhook"] : aws_lambda_alias.live[f].arn])
+    error_message = "It calls the SIEM's functions, and nothing else."
+  }
+}
+
+run "other_accounts_only_for_the_siem" {
+  command = plan
+  variables { functions = { change_settings = { accounts = ["arn:aws:iam::444455556666:role/siem-collect-role"] } } }
+  expect_failures = [var.functions]
+}
+
+run "not_a_whole_account" {
+  command = plan
+  variables { functions = { read_security = { accounts = ["arn:aws:iam::444455556666:root"] } } }
   expect_failures = [var.functions]
 }

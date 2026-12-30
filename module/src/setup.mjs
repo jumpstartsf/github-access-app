@@ -6,7 +6,7 @@
 //   GET /created?code&state   where GitHub sends the browser with a code, good for an hour
 //   GET /installed            where GitHub sends the browser after the install
 import { constants, createCipheriv, createHash, createPrivateKey, createPublicKey, publicEncrypt, randomBytes, timingSafeEqual } from "node:crypto";
-import { APP_PERMISSIONS } from "./functions.mjs";
+import { APP_EVENTS, APP_PERMISSIONS } from "./functions.mjs";
 
 const GITHUB = "https://github.com", COOKIE = "__Host-setup=", SAVED = "The GitHub app's ID, saved by the setup page for browser ";
 
@@ -54,11 +54,13 @@ export function manifest(org, self) {
     url: `${GITHUB}/${org}`,
     description: "Runs Jumpstart for this organization. Its key stays in the organization's own AWS.",
     public: false,
-    hook_attributes: { url: `${GITHUB}/${org}`, active: false }, // off, but GitHub wants a url
+    // Nobody can turn a webhook on later but by hand. So it is on from the start, to this
+    // page, which ignores it and is soon gone. A SIEM's address takes its place (webhook.mjs).
+    hook_attributes: { url: `${self}/webhook`, active: true },
     redirect_url: `${self}/created`,
     setup_url: `${self}/installed`,
     default_permissions: APP_PERMISSIONS,
-    default_events: [],
+    default_events: APP_EVENTS,
   };
 }
 

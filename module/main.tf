@@ -22,6 +22,8 @@ locals {
     manage_runners     = "Gives a token that adds and removes the organization's self-hosted runners, for the machines that run them."
     read_activity      = "Gives a token that reads runs, pull requests, code, runners and billing, for a service that watches them."
     move_waiting_jobs  = "Asks a repo's own workflow to run a waiting run's jobs on GitHub's runners. Gives no token."
+    read_security      = "Gives a token that reads who owns the organization, its apps and how its repos are protected, for a SIEM."
+    set_webhook        = "Points the app's webhook at a SIEM's receiver. Gives nothing back."
     open_pull_request  = "Opens a pull request on a jumpstart/ branch, updates it, or closes it. Gives no token, and can't merge."
     merge_pull_request = "Merges a pull request that open_pull_request opened, once every check has passed."
     tag_release        = "Tags and publishes a release of a commit on main, or of an approved hotfix. Gives no token."
@@ -35,7 +37,10 @@ locals {
   # Every function that takes partners has the same ones (variables.tf).
   partners          = try([for v in values(var.functions) : v.partners if length(v.partners) > 0][0], [])
   partner_functions = [for f, v in var.functions : f if length(v.partners) > 0]
-  machines          = try(var.functions["manage_runners"].machines, {})
+  # Both of its functions have the same ones.
+  siem           = try([for v in values(var.functions) : v.accounts if length(v.accounts) > 0][0], [])
+  siem_functions = [for f, v in var.functions : f if length(v.accounts) > 0]
+  machines       = try(var.functions["manage_runners"].machines, {})
 
   # The setup page saves the app's ID in this parameter. Terraform only looks.
   # AWS keeps names that start with aws for itself, and var.name often does.
@@ -312,6 +317,40 @@ resource "aws_iam_role_policy" "partner" {
       Effect   = "Allow"
       Action   = "lambda:InvokeFunction"
       Resource = [for f in local.partner_functions : aws_lambda_alias.live[f].arn]
+    }]
+  })
+}
+
+# A role in another account of this company's takes this one on. AWS checks that role's
+# name when it calls, so it can be made later than this.
+resource "aws_iam_role" "siem" {
+  count                = length(local.siem) > 0 ? 1 : 0
+  name                 = "${var.name}-siem-role"
+  description          = "The SIEM in another account calls the GitHub access app with it: ${join(", ", [for f in local.siem_functions : local.slugs[f]])}. It can do nothing else."
+  max_session_duration = 3600
+  permissions_boundary = var.permissions_boundary
+  tags                 = var.tags
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [for arn in local.siem : {
+      Effect    = "Allow"
+      Principal = { AWS = "arn:${local.partition}:iam::${split(":", arn)[4]}:root" }
+      Action    = "sts:AssumeRole"
+      Condition = { ArnEquals = { "aws:PrincipalArn" = arn } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "siem" {
+  count = length(aws_iam_role.siem)
+  name  = "call"
+  role  = aws_iam_role.siem[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = [for f in local.siem_functions : aws_lambda_alias.live[f].arn]
     }]
   })
 }
