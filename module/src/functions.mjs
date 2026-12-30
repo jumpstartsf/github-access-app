@@ -24,7 +24,7 @@ export const FUNCTIONS = {
 
   // These do the work themselves, and give no token. permissions is the most one
   // request can use: each gets a token for one repo, with what it needs.
-  open_pull_request: { gives: "work", permissions: { contents: "write", pull_requests: "write", workflows: "write" }, read: pullRequest.read, needs: pullRequest.permissions, work: pullRequest.work },
+  open_pull_request: { gives: "work", permissions: { contents: "write", pull_requests: "write", workflows: "write", members: "read" }, read: pullRequest.read, needs: pullRequest.permissions, work: pullRequest.work },
   tag_release: { gives: "work", permissions: { contents: "write", pull_requests: "read" }, read: release.read, needs: release.permissions, work: release.work },
 };
 

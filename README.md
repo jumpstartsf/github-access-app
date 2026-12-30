@@ -122,7 +122,9 @@ aws lambda invoke --function-name aws-mgmt-github-access-tag-release-fn --qualif
 | `branch` | Starts with `jumpstart/`. An open pull request from it is updated |
 | `commit` | The commit of the default branch to build on |
 | `files` | `[{ "path": "a.txt", "content": "..." }]`, with `null` for a file to delete |
-| `labels`, `replaces` | Optional: `High Priority` or `Security`, and the number of an older pull request of its own to close |
+| `labels` | Optional: `High Priority`, `Security` or `access-request` |
+| `review_teams` | Optional: teams to ask for a review when it opens, by the names in their GitHub addresses. `asked` in the answer is false when GitHub wouldn't, such as when a team has no access to the repo, and `why_not_asked` says why |
+| `replaces` | Optional: the number of an older pull request of its own to close |
 
 To close a pull request it opened, send only `repository`, `close` with its number, and `body` with the reason.
 

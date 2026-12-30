@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 const BOT = "acme-jumpstart[bot]";
 
 export function repo(name = "infra") {
-  const r = { name, objects: new Map(), refs: new Map(), pulls: [], releases: [], reviews: {}, rights: {}, approvals: 1, posts: [] };
+  const r = { name, objects: new Map(), refs: new Map(), pulls: [], releases: [], reviews: {}, rights: {}, approvals: 1, teams: ["team-security"], posts: [] };
   const put = (object) => { const sha = createHash("sha1").update(JSON.stringify(object)).digest("hex"); r.objects.set(sha, { ...object, sha }); return sha; };
   let clock = 0;
   /** A commit of a person's or the app's own. files replaces what the parent had. */
@@ -65,6 +65,12 @@ export function repo(name = "infra") {
     if (at === "/pulls") { r.pull(body); return [201, r.pulls.at(-1)]; }
     if ((m = /^\/pulls\/(\d+)$/.exec(at)) && method === "PATCH") return [200, Object.assign(r.pulls[m[1] - 1], body)];
     if (at === "/labels" || /^\/issues\/\d+\/(comments|labels)$/.test(at)) return [201, {}];
+    if ((m = /^\/pulls\/(\d+)\/requested_reviewers$/.exec(at))) {
+      if (may.members !== "read") return no(422, "Could not resolve to a node with the global id"); // GitHub hides the teams
+      if (body.team_reviewers.some((t) => !r.teams.includes(t))) return no(422, "Reviews may only be requested from collaborators");
+      r.pulls[m[1] - 1].asked = body.team_reviewers;
+      return [201, {}];
+    }
     if (at === "/releases") { r.releases.push({ ...body, html_url: `https://github.com/acme/${name}/releases/tag/${body.tag_name}` }); return [201, r.releases.at(-1)]; }
     return no();
   };
