@@ -25,14 +25,15 @@ test("read-settings reads the org's settings and the test repo", async () => {
 });
 
 // What Terraform compares for a repo. GitHub leaves out what a token may not see, and a plan
-// would then show a change that isn't one.
+// would then show a change that isn't one. How a repo merges isn't here: GitHub shows it only to
+// a token that can write code, so no plan ever sees it.
 const COMPARED = ["name", "description", "homepage", "visibility", "archived", "topics", "is_template", "default_branch", "has_issues", "has_projects", "has_wiki",
-  "has_discussions", "allow_merge_commit", "allow_squash_merge", "allow_rebase_merge", "allow_auto_merge", "allow_update_branch", "delete_branch_on_merge",
-  "squash_merge_commit_title", "squash_merge_commit_message", "merge_commit_title", "merge_commit_message", "web_commit_signoff_required"];
+  "has_discussions", "web_commit_signoff_required"];
 
-test("read-settings sees a repo's settings as change-settings does, so a plan shows only real changes", async () => {
+test("read-settings sees a repo's settings as change-settings does, and no code", async () => {
   const [seen, all] = (await Promise.all([read, change].map((token) => github(token, "GET", `/repos/${ORG}/${REPO}`)))).map((r) => Object.fromEntries(COMPARED.map((k) => [k, r.body[k]])));
   assert.deepEqual(seen, all);
+  for (const path of ["contents/", "git/ref/heads/main", "commits"]) assert.ok(REFUSED.includes((await github(read, "GET", `/repos/${ORG}/${REPO}/${path}`)).status), `it can read ${path}`);
 });
 
 test("read-settings can't change anything", async () => {
