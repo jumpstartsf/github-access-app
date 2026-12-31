@@ -36,12 +36,6 @@ variable "spare_machine" {
   default     = ""
 }
 
-variable "deployer" {
-  description = "The role that deploys this. rehearse-cut-off.sh names another, to see that its changes set off the alarm."
-  type        = string
-  default     = "aws-dev-github-access-deploy-role"
-}
-
 locals {
   # Jumpstart-sf Dev's App ID, from its settings page. It isn't a secret.
   app_id = 6462297
@@ -66,7 +60,6 @@ module "access" {
     request_access     = { callers = ["aws-dev-github-access-test-portal-role"] }
     tag_release        = { callers = ["aws-dev-github-access-test-release-role"] }
   }
-  deployers            = [var.deployer]
   keys                 = ["1", "2"] # 2 is for rehearsing a key replacement (docs/looking-after-it.md)
   only_repositories    = ["github-access-app-test"]
   permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/aws-org-workload-boundary-policy"

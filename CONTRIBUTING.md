@@ -37,6 +37,10 @@ GitHub and KMS are simulated in `module/test/world.mjs`. The signature is checke
 If a test fails, nothing is released until a later merge passes. The tests also run every night, and
 `rehearse.yml` rehearses [cutting off a machine](docs/looking-after-it.md#cut-off-a-machine) every three months.
 
+The dev copy doesn't have the alarm for changes made by hand (`watch.tf`), which needs a trail and us-east-1. After
+changing that, apply a real copy once with another name in `deployers`, look for the changes in the log and the alarm, and put
+the name back.
+
 The setup page (`setup.mjs`, `setup.tf`) needs a person's clicks, so a release tests it only with a
 simulated GitHub and KMS. After changing it, try it for real:
 

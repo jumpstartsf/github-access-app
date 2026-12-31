@@ -289,7 +289,7 @@ job runs in. `releases = { deploy = ["api"] }` lets the jobs of `deploy` release
   `alarm_actions` to be told.
 - **An alarm when someone changes it by hand.** With `deployers = ["<the role your Terraform applies with>"]`,
   `<name>-changed-by-hand-alarm` goes off within minutes of anyone else changing the functions, the key, their roles or
-  this watch itself. `/aws/events/<name>-changes` in CloudWatch says who and what. It needs a
+  this watch itself. `/aws/events/<name>-changes` in CloudWatch says who and what. It needs an all-region
   [CloudTrail trail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-create-and-update-a-trail.html)
   in the account, and costs up to $0.40 a month.
 - **Replacing the key** needs no pause. [The steps](docs/looking-after-it.md#replace-the-key).

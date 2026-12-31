@@ -56,8 +56,7 @@ One merge. After that it can't sign in, and what it already has runs out. With `
 To give the machine access again, make it a new key: delete its folder and run `machine.py new`.
 
 [`rehearse.yml`](https://github.com/jumpstartsf/github-access-app/actions/workflows/rehearse.yml) goes through step 1 on the dev copy every three
-months, and its summary says what a machine could still do afterwards. It also changes the dev copy as a role that isn't in `deployers`, and waits for the
-alarm.
+months, and its summary says what a machine could still do afterwards.
 
 ## Stop everything
 

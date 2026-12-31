@@ -1,5 +1,4 @@
-# Rehearses cutting off a machine on the dev copy, and the alarm for changes made by hand.
-# Every three months, or when you start it.
+# Rehearses cutting off a machine on the dev copy, by hand and every three months.
 # docs/looking-after-it.md has the steps it goes through.
 name: rehearse
 
@@ -22,7 +21,7 @@ jobs:
     name: Cut off a machine
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 20
     environment: dev # only main may use it, and AWS trusts nothing else
     permissions:
       contents: read

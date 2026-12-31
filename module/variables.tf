@@ -173,7 +173,7 @@ variable "deployers" {
   description = <<-EOT
     Names of the IAM roles that deploy this, such as the one your Terraform applies with. When anyone
     else changes the functions, the key or their roles, an alarm goes off. Needs a CloudTrail trail
-    in the account. Empty turns it off.
+    of all regions in the account, and rules in us-east-1, where AWS reports changes to roles. Empty turns it off.
   EOT
   type        = list(string)
   default     = []
