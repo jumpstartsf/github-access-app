@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   module:
-    uses: jumpstartsf/reusable-workflows/.github/workflows/terraform-module-test.yml@v1.45.0
+    uses: jumpstartsf/reusable-workflows/.github/workflows/terraform-module-test.yml@v1.46.0
     with:
       check_command: node --test module/test/*.test.mjs setup/*.test.mjs
 
@@ -36,4 +36,4 @@ jobs:
       - run: for f in e2e/*.mjs; do node --check "$f"; done
 
   secrets:
-    uses: jumpstartsf/reusable-workflows/.github/workflows/secret-scan.yml@v1.45.0
+    uses: jumpstartsf/reusable-workflows/.github/workflows/secret-scan.yml@v1.46.0
