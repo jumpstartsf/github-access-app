@@ -16,7 +16,7 @@ locals {
   a_change = merge(local.by_hand, { eventCategory = ["Management"] })
   ours     = [{ wildcard = "*${var.name}-*" }]
 
-  changes = local.watched ? {
+  changes = { for what, pattern in {
     functions = { source = ["aws.lambda"], detail = merge(local.a_change, { requestParameters = { functionName = local.ours } }) }
     keys      = { source = ["aws.kms"], detail = merge(local.a_change, { resources = { ARN = [for k in aws_kms_external_key.this : k.arn] } }) }
     roles     = { source = ["aws.iam"], detail = merge(local.a_change, { requestParameters = { roleName = [{ prefix = "${var.name}-" }] } }) }
@@ -25,7 +25,7 @@ locals {
     rules  = { source = ["aws.events"], detail = merge(local.a_change, { requestParameters = { "$or" = [{ name = local.ours }, { rule = local.ours }] } }) }
     alarms = { source = ["aws.monitoring"], detail = merge(local.a_change, { requestParameters = { "$or" = [{ alarmName = local.ours }, { alarmNames = local.ours }] } }) }
     logs   = { source = ["aws.logs"], detail = merge(local.a_change, { requestParameters = { logGroupName = local.ours } }) }
-  } : {}
+  } : what => jsonencode(merge({ "detail-type" = ["AWS API Call via CloudTrail"] }, pattern)) if local.watched }
   # AWS tells about changes to roles only in this region.
   iam_region  = "us-east-1"
   iam_is_away = local.watched && local.region != local.iam_region ? { roles = true } : {}
@@ -35,7 +35,7 @@ resource "aws_cloudwatch_event_rule" "changes" {
   for_each      = local.changes
   name          = "${var.name}-changed-${each.key}-rule"
   description   = "Someone other than ${join(", ", var.deployers)} changed the GitHub access app's ${each.key}."
-  event_pattern = jsonencode(merge({ "detail-type" = ["AWS API Call via CloudTrail"] }, each.value))
+  event_pattern = each.value
   tags          = var.tags
 }
 
@@ -104,7 +104,7 @@ resource "aws_cloudwatch_event_rule" "forward" {
   region        = local.iam_region
   name          = "${var.name}-changed-${each.key}-rule"
   description   = "Passes on to ${local.region} that someone changed the GitHub access app's roles."
-  event_pattern = aws_cloudwatch_event_rule.changes[each.key].event_pattern
+  event_pattern = local.changes[each.key]
   tags          = var.tags
 }
 
