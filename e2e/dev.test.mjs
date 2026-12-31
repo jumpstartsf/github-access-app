@@ -212,10 +212,10 @@ test("request-access files a request that starts the repo's workflow, and reads 
   const made = await ask({ title: "Test: a request for access", body });
   assert.ok(made.body?.number, made.error);
   const look = async () => (await ask({ list: "requests" })).body.requests.find((r) => r.number === made.body.number);
-  assert.match((await look()).body, new RegExp(id));
-  let found;
+  let found; // GitHub lists a new issue a moment after it is made
   for (const end = Date.now() + 90_000; Date.now() < end && found?.state !== "closed"; await new Promise((done) => setTimeout(done, 5_000))) found = await look();
-  assert.equal(found.state, "closed", "the workflow didn't start");
+  assert.equal(found?.state, "closed", "it wasn't listed, or the workflow didn't start");
+  assert.match(found.body, new RegExp(id));
   assert.match((await ask({ config: "infra/jumpstart.yaml" })).body?.config, /github-access-app-test/);
   assert.match((await ask({ title: "Hello", body: "Not a request" })).refused, /must have one/);
   assert.match((await ask({ repository: OFF_LIMITS, list: "requests" })).refused, /isn't allowed to work on/);
