@@ -29,7 +29,7 @@ functions sit in front of it, one per job:
 | `set_webhook` | No token. It points the app's webhook at your own receiver | The same SIEM |
 | `request_access` | No token. It files a request for access as an issue, and reads what a page for them shows | The page where people ask for access |
 | `open_pull_request` | No token. It opens the pull request, updates it or closes it | Bots that keep a repo up to date |
-| `merge_pull_request` | No token. It merges a pull request `open_pull_request` opened, once every check has passed | Repos that take updates without a person. Leave it out where a person should merge |
+| `merge_pull_request` | No token. It merges a pull request `open_pull_request` opened that only moves Jumpstart's releases, once every check has passed | Repos that take updates without a person. Leave it out where a person should merge |
 | `tag_release` | No token. It tags the release and publishes it | The workflow that releases |
 
 - **AWS decides who may call what.** A caller is an IAM role, and it gets
@@ -149,7 +149,7 @@ aws lambda invoke --function-name aws-mgmt-github-access-tag-release-fn --qualif
 | `repository`, `title`, `body` | The repo's name without its owner, and the pull request's text |
 | `branch` | Starts with `jumpstart/`. An open pull request from it is updated |
 | `commit` | The commit of the default branch to build on |
-| `files` | `[{ "path": "a.txt", "content": "..." }]`, with `null` for a file to delete |
+| `files` | `[{ "path": "web/Dockerfile", "content": "..." }]`, each one whole. [Which ones](#what-the-ones-without-a-token-refuse) |
 | `labels` | Optional: `High Priority`, `Security` or `access-request` |
 | `review_teams` | Optional: teams to ask for a review when it opens, by the names in their GitHub addresses. `asked` in the answer is false when GitHub wouldn't, such as when a team has no access to the repo, and `why_not_asked` says why |
 | `replaces` | Optional: the number of an older pull request of its own to close |
@@ -233,13 +233,18 @@ steps](docs/looking-after-it.md#cut-off-a-machine).
 ## What the ones without a token refuse
 
 **`open_pull_request`** can't merge, approve, or push to any branch outside `jumpstart/`. It builds only
-on a commit of the default branch, and leaves a branch alone once someone else pushed to it. In
-`.github/workflows` it changes only which release of Jumpstart's workflows a file names, because a
-pushed branch can start its own workflows.
+on a commit of the default branch, and leaves a branch alone once someone else pushed to it. Your CI runs a
+pull request before anyone reviews it, so it takes only these files:
+
+- workflows and Terraform, where only the release of Jumpstart's own code may change, to a newer one of the
+  same major version,
+- `package.json`, where only the versions of what it already has may change,
+- lock files, `go.mod` and Dockerfiles,
+- `jumpstart.yaml`, and the records of access reviews.
 
 **`merge_pull_request`** merges only what `open_pull_request` opened, at the exact commit you name, and
-only while every commit in it is the app's own, signed by GitHub. Every workflow has to be done and
-passed. GitHub's rules for the default branch still hold, so where that branch needs a review, it waits for one.
+only while every commit in it is the app's own, signed by GitHub. All it may do is move Jumpstart's
+releases to newer ones: a person merges the rest. Every workflow has to be done and passed. GitHub's rules for the default branch still hold, so where that branch needs a review, it waits for one.
 
 **`move_waiting_jobs`** can't start any other workflow. It makes a deployment record that is always the same
 but for the run's number, and the workflow checks again that no job is running before it moves the run.

@@ -112,7 +112,7 @@ test("open-pull-request opens one, updates it, closes it, and leaves a person's 
   const branch = "jumpstart/e2e", commit = await main(), access = `/orgs/${ORG}/teams/${TEAM}${repo}`;
   const close = async (number) => (await invoke("changes", "open-pull-request", { repository: REPO, close: number, body: "The test is over." })).body;
   const send = (text, more) => invoke("changes", "open-pull-request", {
-    repository: REPO, branch, commit, title: "Test: a pull request by the dev copy", body: "github-access-app's tests opened this, and delete its branch when they are done.", files: [{ path: "e2e.txt", content: text }], ...more,
+    repository: REPO, branch, commit, title: "Test: a pull request by the dev copy", body: "github-access-app's tests opened this, and delete its branch when they are done.", files: [{ path: "e2e/uv.lock", content: text }], ...more,
   });
   await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // left by a run that was cut off
   try {
@@ -139,23 +139,27 @@ test("open-pull-request opens one, updates it, closes it, and leaves a person's 
 });
 
 test("open-pull-request refuses what it shouldn't do", async () => {
-  const commit = await main(), files = [{ path: "e2e.txt", content: "x" }], ask = { repository: REPO, branch: "jumpstart/refused", commit, title: "Refused", body: "This must fail", files };
+  const commit = await main(), files = [{ path: "e2e/uv.lock", content: "x" }], ask = { repository: REPO, branch: "jumpstart/refused", commit, title: "Refused", body: "This must fail", files };
   for (const [more, why] of [
     [{ branch: "main" }, /must be a branch that starts with/],
     [{ repository: OFF_LIMITS }, /isn't allowed to work on/],
-    [{ files: [{ path: ".github/workflows/new.yml", content: "on: push" }] }, /only the release of Jumpstart's workflows/],
+    [{ files: [{ path: ".github/workflows/new.yml", content: "on: push" }] }, /only Jumpstart's releases may change/],
+    [{ files: [{ path: "README.md", content: "x" }] }, /isn't a file this may change/],
     [{ merge: true }, /doesn't take merge/],
   ]) assert.match((await invoke("changes", "open-pull-request", { ...ask, ...more })).refused, why);
   assert.equal((await github(read, "GET", `${repo}/git/ref/heads/jumpstart/refused`)).status, 404);
 });
 
 test("merge-pull-request merges its own one only after its checks", async () => {
-  const branch = "jumpstart/e2e-merge", text = `${new Date().toISOString()}\n`;
+  // A file that names a release there never was: the test moves it to the next one.
+  const branch = "jumpstart/e2e-merge", path = "e2e/release.tf";
+  const now = async () => Buffer.from((await github(read, "GET", `${repo}/contents/${path}?ref=main`)).body.content, "base64").toString();
+  const text = (await now()).replace(/(?<=ref=v0\.0\.)\d+/, (n) => Number(n) + 1);
   const merge = (number, commit) => invoke("changes", "merge-pull-request", { repository: REPO, number, commit });
   await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // left by a run that was cut off
   try {
     const made = await invoke("changes", "open-pull-request", {
-      repository: REPO, branch, commit: await main(), title: "Test: merged by the dev copy", body: "github-access-app's tests opened this, and merge it.", files: [{ path: "e2e-merge.txt", content: text }],
+      repository: REPO, branch, commit: await main(), title: "Test: merged by the dev copy", body: "github-access-app's tests opened this, and merge it.", files: [{ path, content: text }],
     });
     assert.ok(made.body?.opened, made.error);
     const { number, commit } = made.body;
@@ -169,8 +173,7 @@ test("merge-pull-request merges its own one only after its checks", async () => 
     const { merged_at } = (await github(read, "GET", `${repo}/pulls/${number}`)).body;
     const { workflow_runs: runs } = (await github(read, "GET", `${repo}/actions/runs?head_sha=${commit}`)).body;
     assert.ok(runs.length && runs.every((run) => run.conclusion === "success" && run.updated_at <= merged_at), "it merged before its checks had passed");
-    const file = (await github(read, "GET", `${repo}/contents/e2e-merge.txt?ref=main`)).body;
-    assert.equal(Buffer.from(file.content, "base64").toString(), text);
+    assert.equal(await now(), text);
   } finally {
     await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`);
   }

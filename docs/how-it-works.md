@@ -152,8 +152,8 @@ the next table.
 | Callers of `change_settings` | Everything an organization admin can, such as adding an owner. Let in only jobs of a protected `main` |
 | Callers of `read_settings` | Read the settings and code of every repo the app is on, for the token's hour |
 | A partner with `read_activity` | The same for code and workflow runs |
-| A partner with `open_pull_request` | Propose any file but a workflow. Your CI runs a pull request before you review it, so give pull request jobs no secrets they don't need |
-| A partner with `merge_pull_request` | Put such a change on the default branch once the checks pass. Leave it out where a person should decide |
+| A partner with `open_pull_request` | Propose a change to [a few kinds of file](../README.md#what-the-ones-without-a-token-refuse). Your CI runs it before you review it, and a new library or Dockerfile is code too, so give pull request jobs no secrets they don't need |
+| A partner with `merge_pull_request` | Move your repos to a newer release of Jumpstart's code once the checks pass. Leave it out where a person should decide |
 | Jobs of `tag_release` | Release any repo the app is on, by the rules in [the README](../README.md#what-the-ones-without-a-token-refuse) |
 | Machines of `manage_runners` | Add a runner to the organization, and remove any. Protect the machine as you would the secrets of the jobs it runs, and use runner groups to limit which repos your runners serve |
 
