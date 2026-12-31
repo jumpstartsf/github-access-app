@@ -22,8 +22,9 @@ const settings = (level) => ({
 });
 
 export const FUNCTIONS = {
-  // Pull request plans and the nightly check. It can't change anything.
-  read_settings: { gives: "token", permissions: settings("read") },
+  // Pull request plans and the nightly check. It can't change anything, or read code: anyone
+  // who can open a pull request can run code in a plan.
+  read_settings: { gives: "token", permissions: (({ contents, ...rest }) => rest)(settings("read")) },
   // Terraform applies. The only one with admin.
   change_settings: { gives: "token", permissions: settings("write") },
   // Machines that run the organization's jobs. Each adds runners for its own labels only, and
