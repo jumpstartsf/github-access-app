@@ -162,11 +162,13 @@ test("merge-pull-request merges its own one only after its checks", async () => 
     assert.match((await merge(number, await main())).refused, /isn't the latest commit/);
     assert.match((await merge(1, commit)).refused, /isn't a pull request this opened|closed|isn't the latest/);
 
-    // The test repo's own check takes a while to start and to pass.
+    // The test repo's own check may take a while, or be done by now.
     let r = await merge(number, commit);
-    assert.equal(r.body?.merged, false, r.error ?? "it merged before anything had checked it");
     for (const end = Date.now() + 180_000; r.body?.waiting && Date.now() < end; r = await merge(number, commit)) await new Promise((done) => setTimeout(done, 5_000));
     assert.equal(r.body?.merged, true, r.error ?? r.body?.waiting);
+    const { merged_at } = (await github(read, "GET", `${repo}/pulls/${number}`)).body;
+    const { workflow_runs: runs } = (await github(read, "GET", `${repo}/actions/runs?head_sha=${commit}`)).body;
+    assert.ok(runs.length && runs.every((run) => run.conclusion === "success" && run.updated_at <= merged_at), "it merged before its checks had passed");
     const file = (await github(read, "GET", `${repo}/contents/e2e-merge.txt?ref=main`)).body;
     assert.equal(Buffer.from(file.content, "base64").toString(), text);
   } finally {
