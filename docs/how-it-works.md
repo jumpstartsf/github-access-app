@@ -21,12 +21,12 @@ flowchart TB
   subgraph aws["Your AWS account"]
     rj["CI and job roles"]
     rp["Partner role"]
-    rm["Machine role"]
+    rm["A role for each machine"]
     rs["SIEM role"]
     subgraph fns["The functions"]
       fj["read_settings<br/>change_settings<br/>tag_release"]
       fp["read_activity<br/>open_pull_request<br/>merge_pull_request<br/>move_waiting_jobs"]
-      fm["manage_runners<br/>request_access"]
+      fm["add_runner<br/>manage_runners<br/>request_access"]
       fs["read_security<br/>set_webhook"]
     end
     kms["KMS: the app's private key"]
@@ -86,6 +86,7 @@ workflow can't touch one. The list is in [`functions.mjs`](../module/src/functio
 | --- | --- | --- | --- | --- |
 | `read_settings` | Nothing | Organization administration, members, custom roles, repo administration, contents, environments, variables, actions | Every repo of the app | Yes |
 | `change_settings` | Organization administration, members, custom roles, repo administration, contents, environments, variables | Actions | Every repo of the app | Yes |
+| `add_runner` | The organization's self-hosted runners | | One machine's runners | Only one that lists runners |
 | `manage_runners` | The organization's self-hosted runners | | The organization | Yes |
 | `read_activity` | Nothing | Actions, contents, pull requests, runners, organization administration | Every repo of the app | Yes |
 | `read_security` | Nothing | Organization administration, members, repo administration | Every repo of the app | Yes |
@@ -137,6 +138,7 @@ GitHub doesn't tie a token to an address: until it ends, whoever has it can use 
 | Sign as the app without a function | The key's policy |
 | Use a version that hasn't been checked | Callers may use only `live`, which moves after the check |
 | Use a partner's access to one organization for another | [The external ID](https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html), different for each |
+| Run jobs for another label from a machine | `add_runner` takes the machine's name from the AWS alias that only it may call, and its labels from Terraform |
 | Use another machine's certificate | [A trust anchor for each machine](https://aws.amazon.com/blogs/security/planning-for-your-iam-roles-anywhere-deployment), whose authority's key is thrown away when it is made |
 
 This rests on AWS and GitHub doing what they document, and on the people below. It says a caller can't get more
@@ -155,10 +157,11 @@ the next table.
 | A partner with `open_pull_request` | Propose a change to [a few kinds of file](../README.md#what-the-ones-without-a-token-refuse). Your CI runs it before you review it, and a new library or Dockerfile is code too, so give pull request jobs no secrets they don't need |
 | A partner with `merge_pull_request` | Move your repos to a newer release of Jumpstart's code once the checks pass. Leave it out where a person should decide |
 | Jobs of `tag_release` | Release a repo whose jobs you listed, by the rules in [the README](../README.md#what-the-ones-without-a-token-refuse) |
-| Machines of `manage_runners` | Add a runner to the organization, and remove any. Protect the machine as you would the secrets of the jobs it runs, and use runner groups to limit which repos your runners serve |
+| Machines of `add_runner` | Run the jobs that ask for their labels, and see those jobs' secrets. Use runner groups to limit which repos your runners serve |
+| Machines of `manage_runners` | Add a runner with any label, and remove any. Protect the machine as you would the secrets of the jobs it runs, and use runner groups to limit which repos your runners serve |
 
 To take access away, remove the caller and apply. A token it already has works until it runs out. A machine can
-use the sign-in it has for up to 15 more minutes, so allow 75 minutes in all.
+use the sign-in it has for up to 15 more minutes, so where that gives it a token, allow 75 minutes in all.
 
 The function's log has each token's time and permissions, but not which caller asked. For that, turn on
 [CloudTrail data events](https://docs.aws.amazon.com/lambda/latest/dg/with-cloudtrail.html) for these functions.

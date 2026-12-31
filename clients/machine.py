@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A machine outside AWS gets a GitHub token from the GitHub access app.
+"""A machine outside AWS calls its function of the GitHub access app.
 
 It signs in to AWS with a certificate (IAM Roles Anywhere), so there is no AWS key and
 no GitHub key on it. The private key is made here and never leaves the machine. AWS's own
@@ -137,6 +137,8 @@ class Machine:
             self.region, self.anchor, self.profile, self.role, self.function = settings.split(",")
         except ValueError:
             raise ValueError("the machine's settings are five values with a comma between them") from None
+        self.function, _, alias = self.function.partition(":")
+        self.alias = alias or "live"
         self.folder = folder
 
     def _session(self):
@@ -154,16 +156,24 @@ class Machine:
             "--trust-anchor-arn", self.anchor, "--profile-arn", self.profile, "--role-arn", self.role, "--session-duration", "900"]))
 
     def token(self):
-        """The function's answer: token, expires_at and permissions."""
+        """The function's token, with expires_at and permissions."""
+        out = self.call()
+        if not out.get("token"):
+            raise OSError("the GitHub access app gave no token")
+        return out
+
+    def call(self, request=None):
+        """Asks the function for something, and gives its answer. add_runner takes
+        {"name": ..., "label": ...} or {"remove": <id>}."""
         c = self._session()
         # curl signs the call. It reads this from its input, so no other program sees the session.
         call = f"""
-url = "https://lambda.{self.region}.amazonaws.com/2015-03-31/functions/{self.function}/invocations?Qualifier=live"
+url = "https://lambda.{self.region}.amazonaws.com/2015-03-31/functions/{self.function}/invocations?Qualifier={self.alias}"
 aws-sigv4 = "aws:amz:{self.region}:lambda"
 user = "{c['AccessKeyId']}:{c['SecretAccessKey']}"
 header = "x-amz-security-token: {c['SessionToken']}"
 header = "content-type: application/json"
-data = "{{}}"
+data = {json.dumps(json.dumps(request or {}))}
 """
         said = run("the call to AWS", ["curl", "--disable", "--silent", "--show-error", "--max-time", "70",
                                        "--write-out", "\\n%{http_code} %header{x-amz-function-error}", "--config", "-"], call)
@@ -172,9 +182,9 @@ data = "{{}}"
         if status != "200":
             raise OSError(f"AWS answered {status}: {body[:500]}")
         out = json.loads(body or "null")
-        if failed or not isinstance(out, dict) or not out.get("token"):
+        if failed or not isinstance(out, dict) or "refused" in out:
             why = (out.get("errorMessage") or out.get("refused")) if isinstance(out, dict) else None
-            raise OSError(f"the GitHub access app gave no token: {why or 'it gave no reason'}")
+            raise OSError(f"the GitHub access app refused: {why or 'it gave no reason'}")
         return out
 
 

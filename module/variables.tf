@@ -40,9 +40,11 @@ variable "functions" {
                They share a role made for them, <name>-siem-role, and take it on to call. Only
                read_security and set_webhook take them.
       machines Machines outside AWS, by name, each with the certificate it printed when
-               clients/machine.py made its key. They sign in with it (IAM Roles Anywhere) and
-               share a role made for that function: <name>-machine-role for manage_runners, and
-               <name>-page-role for request_access. Only those two take them. A name is for one machine.
+               clients/machine.py made its key. They sign in with it (IAM Roles Anywhere).
+               For add_runner each has a role of its own, <name>-<machine>-role. For the older
+               manage_runners they share <name>-machine-role, and for request_access
+               <name>-page-role. No other function takes them. A name is for one machine.
+      labels   For add_runner: for each machine, the labels of the jobs it may run.
   EOT
   type = map(object({
     callers = optional(list(string), [])
@@ -53,12 +55,13 @@ variable "functions" {
     })), [])
     accounts = optional(list(string), [])
     machines = optional(map(string), {})
+    labels   = optional(map(list(string)), {})
   }))
   default = {}
 
   validation {
-    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "manage_runners", "read_activity", "read_security", "open_pull_request", "merge_pull_request", "move_waiting_jobs", "request_access", "tag_release", "set_webhook"], f)])
-    error_message = "functions takes read_settings, change_settings, manage_runners, read_activity, open_pull_request, read_security, merge_pull_request, move_waiting_jobs, request_access, tag_release and set_webhook."
+    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "add_runner", "manage_runners", "read_activity", "read_security", "open_pull_request", "merge_pull_request", "move_waiting_jobs", "request_access", "tag_release", "set_webhook"], f)])
+    error_message = "functions takes read_settings, change_settings, add_runner, manage_runners, read_activity, open_pull_request, read_security, merge_pull_request, move_waiting_jobs, request_access, tag_release and set_webhook."
   }
 
   validation {
@@ -108,8 +111,26 @@ variable "functions" {
   }
 
   validation {
-    condition     = alltrue([for f, v in var.functions : contains(["manage_runners", "request_access"], f) || length(v.machines) == 0])
-    error_message = "Only manage_runners and request_access take machines."
+    condition     = alltrue([for f, v in var.functions : contains(["add_runner", "manage_runners", "request_access"], f) || length(v.machines) == 0])
+    error_message = "Only add_runner, manage_runners and request_access take machines."
+  }
+
+  validation {
+    condition     = alltrue([for f, v in var.functions : f == "add_runner" ? length(v.callers) + length(v.jobs) == 0 && toset(keys(v.labels)) == toset(keys(v.machines)) : length(v.labels) == 0])
+    error_message = "add_runner takes machines, and labels for each of them. Only it takes labels, and nothing else may call it."
+  }
+
+  validation {
+    # A machine with one of GitHub's own labels would be offered every repo's jobs.
+    condition = alltrue(flatten([for v in values(var.functions) : [for labels in values(v.labels) : length(labels) > 0 && alltrue([for l in labels :
+      can(regex("^[a-z][a-z0-9-]{1,39}$", l)) && !can(regex("^((ubuntu|windows|macos)-.*|self-hosted|linux|windows|macos|x64|arm|arm64)$", l))
+    ])]]))
+    error_message = "Each machine needs labels of 2 to 40 lowercase letters, digits and dashes, and none that GitHub's own runners have."
+  }
+
+  validation {
+    condition     = length(setintersection(try(keys(var.functions["add_runner"].machines), []), concat([for f in keys(var.functions) : replace(f, "_", "-")], ["machine", "page", "partner", "siem", "setup"]))) == 0
+    error_message = "A machine can't have the name of a function, or be called machine, page, partner, siem or setup: those are roles of the module's own."
   }
 
   validation {

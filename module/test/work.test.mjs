@@ -385,6 +385,38 @@ test("a release takes only what it knows", async () => {
   assert.equal(w.requests.length, 0);
 });
 
+// ---- add_runner
+
+test("a machine adds runners for its own labels, and gets no token that adds any", async () => {
+  const runners = [
+    { id: 1, name: "jumpstart-pc.laptop-00000001" }, { id: 2, name: "jumpstart-pc.desktop-00000002", busy: true }, { id: 3, name: "jumpstart-pc.desktop-00000003" },
+    { id: 4, name: "jumpstart-mac-00000004" }, { id: 5, name: "someone's own" }, { id: 6, name: "jumpstart-gpu.desktop-00000006" },
+  ];
+  w = world({ permissions: { organization_self_hosted_runners: "write" }, runners });
+  const ask = (event, alias = "machine-desktop") => run(event, { FUNCTION: "add_runner", ORG: "acme", APP_ID: "123", KEYS: "new", MACHINES: '{"desktop":["jumpstart-pc"],"laptop":["jumpstart-pc"]}' }, { ...w.options, alias });
+  const one = { name: "jumpstart-pc.desktop-0123abcd", label: "jumpstart-pc" };
+
+  for (const alias of ["live", "candidate", "machine-other", "machine-constructor", null]) await assert.rejects(ask(one, alias), /Only a machine on the list/, alias);
+  assert.equal(w.requests.length, 0);
+  for (const [event, why] of [
+    [{ ...one, label: "ubuntu-latest" }, /may not run jobs for ubuntu-latest/], [{ ...one, name: "jumpstart-pc.laptop-0123abcd" }, /desktop's runners for/], [{ ...one, name: "jumpstart-gpu.desktop-0123abcd" }, /desktop's runners for/],
+    [{ ...one, name: "x" }, /name must be/], [{ ...one, labels: ["ubuntu-latest"] }, /doesn't take labels/], [{ ...one, runner_group_id: 2 }, /doesn't take/], [{ name: one.name }, /label must be/], [{ remove: "3" }, /must be a number/], [{ remove: 3, ...one }, /doesn't take/],
+    [{ remove: 1 }, /isn't one of desktop's/], [{ remove: 5 }, /isn't one of desktop's/], [{ remove: 6 }, /isn't one of desktop's/],
+  ]) await assert.rejects(ask(event), why, JSON.stringify(event));
+  assert.equal(runners.length, 6);
+
+  const made = await ask(one);
+  assert.deepEqual(made, { name: one.name, id: 56, config: "SETUP" });
+  assert.deepEqual(runners[6].labels, ["jumpstart-pc"]);
+  assert.deepEqual([await ask({ remove: 2 }), await ask({ remove: 3 }), await ask({ remove: 99 })].map((x) => x.removed), [false, true, true]);
+  assert.equal(w.tokens.size, 0, "each token ends with its request");
+  const given = await ask({});
+  assert.deepEqual([given.permissions, given.bot], [{ metadata: "read", organization_self_hosted_runners: "read" }, undefined]);
+  assert.equal(w.tokens.size, 1, "the machine keeps the one that lists runners");
+  assert.doesNotMatch(w.logs.join(), /SETUP|ghs_/);
+  assert.match(w.logs.at(-1), /"machine":"desktop"/);
+});
+
 // ---- move_waiting_jobs
 
 const move = (more) => call("move_waiting_jobs", { repository: "infra", run: 7, ...more });

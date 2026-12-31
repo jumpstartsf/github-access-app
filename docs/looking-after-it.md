@@ -41,14 +41,14 @@ look at your organization's [audit log](https://docs.github.com/en/organizations
 
 ## Cut off a machine
 
-One merge. After that it can't sign in, and what it already has runs out within 75 minutes: 15 for its sign-in, and an hour
-for a token.
+One merge. After that it can't sign in, and what it already has runs out. With `add_runner` it could add its own runners for
+15 more minutes. With the older `manage_runners` it could add any for 75: 15 for its sign-in, and an hour for a token.
 
 1. **Take its line out** of `machines`, and apply.
 2. **Remove its runners** in your organization's settings, at
    `https://github.com/organizations/<your organization>/settings/actions/runners`. A runner that is already registered doesn't need the
    service to take jobs, so don't skip this.
-3. **For a stolen machine, do step 2 again after 75 minutes,** and look for runners you don't know. Until then it could still add one.
+3. **For a stolen machine, do step 2 again after that time,** and look for runners you don't know. Until then it could still add one.
    If you can't wait, [stop everything](#stop-everything).
 4. **Change the secrets** of jobs that ran on it.
 

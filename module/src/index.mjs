@@ -19,10 +19,10 @@ export function configuration(env) {
   const spec = FUNCTIONS[env.FUNCTION];
   if (!spec) throw new Error(`FUNCTION is ${env.FUNCTION}, which isn't one of ${Object.keys(FUNCTIONS).join(", ")}`);
   if (!env.ORG || !/^\d*$/.test(env.APP_ID ?? "") || !list(env.KEYS).length) throw new Error("ORG and KEYS have to be set, and APP_ID has to be a number");
-  return { name: env.FUNCTION, spec, org: env.ORG, appId: env.APP_ID, appParameter: env.APP_PARAMETER, keys: list(env.KEYS), repositories: list(env.REPOSITORIES), jobs: list(env.JOB_REPOSITORIES) };
+  return { name: env.FUNCTION, spec, org: env.ORG, appId: env.APP_ID, appParameter: env.APP_PARAMETER, keys: list(env.KEYS), repositories: list(env.REPOSITORIES), machines: JSON.parse(env.MACHINES || "{}"), jobs: list(env.JOB_REPOSITORIES) };
 }
 
-export async function run(event, env, { kms, readParameter, wait = pause, log = console.log, ...options } = {}) {
+export async function run(event, env, { kms, readParameter, alias, wait = pause, log = console.log, ...options } = {}) {
   const c = configuration(env);
   const note = (what) => log(JSON.stringify({ function: c.name, org: c.org, ...what }));
   const app = async () => {
@@ -63,6 +63,7 @@ export async function run(event, env, { kms, readParameter, wait = pause, log = 
   }
 
   if (c.spec.as === "app") return workAsApp(c, app, note, event, { wait, ...options });
+  if (c.spec.as === "machine") return workForMachine(c, alias, token, note, event, { wait, ...options });
   if (c.spec.gives === "work") return work(c, token, note, event, { wait, ...options });
 
   const unknown = Object.keys(event ?? {});
@@ -96,6 +97,34 @@ async function work(c, token, note, event, options) {
   }
 }
 
+/**
+ * Runs one request of a machine. AWS lets each machine call only the alias with its name, so
+ * the alias says which one it is, and Terraform which labels it has.
+ */
+async function workForMachine(c, alias, token, note, event, options) {
+  const machine = /^machine-(.+)$/.exec(alias ?? "")?.[1], labels = Object.hasOwn(c.machines, machine) ? c.machines[machine] : undefined;
+  let made, keep;
+  try {
+    if (!labels) refuse("Only a machine on the list may ask for this.");
+    const input = c.spec.read(event);
+    const { bot, ...given } = made = await token(c.spec.needs(input), []);
+    if (!Object.keys(input).length) {
+      note({ gave: "token", machine, expires_at: made.expires_at, permissions: made.permissions });
+      keep = true;
+      return given;
+    }
+    const api = (method, path, body) => request(made.token, method, `/orgs/${c.org}${path}`, body, options);
+    const result = await c.spec.work({ api, or, machine, labels }, input);
+    note({ did: c.spec.logged(result), machine });
+    return result;
+  } catch (e) {
+    note({ [e instanceof RefusedError ? "refused" : "failed"]: e.message, machine });
+    throw e;
+  } finally {
+    if (made && !keep) await revoke(made.token, options);
+  }
+}
+
 /** Runs one request of a function that changes the app itself, not a repo. */
 async function workAsApp(c, app, note, event, options) {
   try {
@@ -118,4 +147,4 @@ export const answer = (...request) => run(...request).catch((e) => {
   throw e;
 });
 
-export const handler = (event) => answer(event, process.env);
+export const handler = (event, context) => answer(event, process.env, { alias: context?.invokedFunctionArn?.split(":")[7] });

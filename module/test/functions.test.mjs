@@ -35,7 +35,7 @@ test("a request can't choose permissions, repos or the function", async () => {
 test("a function that does the work never gives a token, whatever it answers", async () => {
   for (const [name, { permissions, as }] of gives("work")) {
     const w = world({ permissions });
-    await assert.rejects(run({}, env(name), w.options), as === "app" ? /url must be/ : /repository must be/);
+    await assert.rejects(run({}, env(name), w.options), { app: /url must be/, machine: /Only a machine on the list/ }[as] ?? /repository must be/);
     assert.equal(w.requests.length, 0);
   }
 });

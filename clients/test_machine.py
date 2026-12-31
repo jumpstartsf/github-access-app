@@ -89,6 +89,17 @@ class SignIn(unittest.TestCase):
             'aws-sigv4 = "aws:amz:us-west-2:lambda"', 'user = "AKID:SEC/RET"', 'header = "x-amz-security-token: SES+SION=="',
             'header = "content-type: application/json"', 'data = "{}"'])
 
+    def test_a_machine_with_an_alias_of_its_own_asks_for_a_runner(self):
+        self.answer({"name": "x", "config": "SETUP"})
+        desktop = machine.Machine(self.folder, SETTINGS + ":machine-desktop")
+        self.assertEqual(desktop.call({"name": "x", "label": "a\\\"b"})["config"], "SETUP")
+        asked = self.asked("curl", "input")
+        self.assertIn('url = "https://lambda.us-west-2.amazonaws.com/2015-03-31/functions/acme-manage-runners-fn/invocations?Qualifier=machine-desktop"', asked)
+        data = next(line for line in asked if line.startswith("data = "))
+        self.assertEqual(json.loads(json.loads(data[len("data = "):])), {"name": "x", "label": 'a\\"b'})
+        with self.assertRaisesRegex(OSError, "gave no token"):
+            desktop.token()
+
     def test_no_other_program_sees_the_session(self):
         self.token()
         self.assertNotRegex(" ".join(self.asked("curl")), "AKID|SEC/RET|SES")

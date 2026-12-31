@@ -19,6 +19,7 @@ locals {
   descriptions = {
     read_settings      = "Gives a token that reads the organization's settings and repos, for Terraform plans."
     change_settings    = "Gives a token that changes the organization's settings and repos, for Terraform applies."
+    add_runner         = "Adds a runner for one job to the machine that asks, with that machine's labels only, and removes it."
     manage_runners     = "Gives a token that adds and removes the organization's self-hosted runners, for the machines that run them."
     read_activity      = "Gives a token that reads runs, pull requests, code, runners and billing, for a service that watches them."
     move_waiting_jobs  = "Asks a repo's own workflow to run a waiting run's jobs on GitHub's runners. Gives no token."
@@ -45,7 +46,9 @@ locals {
   siem_functions = [for f, v in var.functions : f if length(v.accounts) > 0]
   # Each machine calls one function.
   machines          = merge([for f, v in var.functions : { for name, certificate in v.machines : name => { function = f, certificate = certificate } }]...)
-  machine_functions = { for f, v in var.functions : f => { manage_runners = "machine", request_access = "page" }[f] if length(v.machines) > 0 }
+  machine_functions = { for f, v in var.functions : f => { manage_runners = "machine", request_access = "page" }[f] if length(v.machines) > 0 && f != "add_runner" }
+  # These have a role and an alias each, so the function knows which one asks.
+  runner_machines = toset([for name, m in local.machines : name if m.function == "add_runner"])
 
   # The setup page saves the app's ID in this parameter. Terraform only looks.
   # AWS keeps names that start with aws for itself, and var.name often does.
@@ -200,6 +203,8 @@ resource "aws_lambda_function" "this" {
       REPOSITORIES = join(",", var.only_repositories)
       }, each.key == "tag_release" && length(var.functions[each.key].callers) == 0 ? {
       JOB_REPOSITORIES = join(",", local.job_repositories)
+      } : {}, each.key == "add_runner" ? {
+      MACHINES = jsonencode(var.functions[each.key].labels)
       } : {}, local.look_up_app ? {
       APP_PARAMETER = local.app_parameter # read only while APP_ID is empty
     } : {})
@@ -420,6 +425,62 @@ resource "aws_rolesanywhere_profile" "machine" {
   name             = "${var.name}-${local.machine_functions[each.key]}s"
   enabled          = true
   role_arns        = [each.value.arn]
+  duration_seconds = 900
+  tags             = var.tags
+}
+
+# A machine that adds runners has all of this to itself. Its role calls only the alias with
+# its name, and the function goes by that name.
+resource "aws_lambda_alias" "machine" {
+  for_each         = local.runner_machines
+  name             = "machine-${each.key}"
+  description      = "The live version, for the machine ${each.key}."
+  function_name    = aws_lambda_function.this["add_runner"].function_name
+  function_version = aws_lambda_function.this["add_runner"].version
+
+  depends_on = [aws_lambda_invocation.check]
+}
+
+resource "aws_iam_role" "runner" {
+  for_each             = local.runner_machines
+  name                 = "${var.name}-${each.key}-role"
+  description          = "The machine ${each.key} adds its own runners with it, and can do nothing else."
+  max_session_duration = 3600
+  permissions_boundary = var.permissions_boundary
+  tags                 = var.tags
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "rolesanywhere.amazonaws.com" }
+      Action    = ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"]
+      Condition = {
+        ArnEquals    = { "aws:SourceArn" = aws_rolesanywhere_trust_anchor.machine[each.key].arn }
+        StringEquals = { "aws:SourceAccount" = local.account_id }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "runner" {
+  for_each = local.runner_machines
+  name     = "call"
+  role     = aws_iam_role.runner[each.key].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = aws_lambda_alias.machine[each.key].arn
+    }]
+  })
+}
+
+resource "aws_rolesanywhere_profile" "runner" {
+  for_each         = local.runner_machines
+  name             = "${var.name}-${each.key}-runners"
+  enabled          = true
+  role_arns        = [aws_iam_role.runner[each.key].arn]
   duration_seconds = 900
   tags             = var.tags
 }
