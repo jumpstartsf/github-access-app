@@ -202,7 +202,7 @@ resource "aws_lambda_function" "this" {
       KEYS         = join(",", [for k in var.keys : aws_kms_external_key.this[k].arn])
       REPOSITORIES = join(",", var.only_repositories)
       }, each.key == "tag_release" && length(var.functions[each.key].callers) == 0 ? {
-      JOB_REPOSITORIES = join(",", local.job_repositories)
+      JOB_REPOSITORIES = jsonencode({ for r in local.job_repositories : r => distinct(concat([r], lookup(var.functions[each.key].releases, r, []))) })
       } : {}, each.key == "add_runner" ? {
       MACHINES = jsonencode(var.functions[each.key].labels)
       } : {}, local.look_up_app ? {

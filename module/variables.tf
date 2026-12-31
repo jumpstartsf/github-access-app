@@ -44,6 +44,8 @@ variable "functions" {
                For add_runner each has a role of its own, <name>-<machine>-role. For the older
                manage_runners they share <name>-machine-role, and for request_access
                <name>-page-role. No other function takes them. A name is for one machine.
+      releases For tag_release: for a repo with jobs, the other repos those jobs may release,
+               such as { deploy = ["api"] }. Without it, only their own.
       labels   For add_runner: for each machine, the labels of the jobs it may run.
   EOT
   type = map(object({
@@ -56,6 +58,7 @@ variable "functions" {
     accounts = optional(list(string), [])
     machines = optional(map(string), {})
     labels   = optional(map(list(string)), {})
+    releases = optional(map(list(string)), {})
   }))
   default = {}
 
@@ -118,6 +121,11 @@ variable "functions" {
   validation {
     condition     = alltrue([for f, v in var.functions : f == "add_runner" ? length(v.callers) + length(v.jobs) == 0 && toset(keys(v.labels)) == toset(keys(v.machines)) : length(v.labels) == 0])
     error_message = "add_runner takes machines, and labels for each of them. Only it takes labels, and nothing else may call it."
+  }
+
+  validation {
+    condition     = alltrue([for f, v in var.functions : length(v.releases) == 0 || f == "tag_release" && length(setsubtract(keys(v.releases), [for j in v.jobs : try(regex("^repo:[^/]+/([^:@]+)", j)[0], "")])) == 0])
+    error_message = "Only tag_release takes releases, for repos that its jobs run in."
   }
 
   validation {

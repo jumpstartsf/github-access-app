@@ -365,17 +365,18 @@ test("a job releases only the repo it runs in", async () => {
   };
   const github = w.options.fetch;
   w.options.fetch = async (url, init) => (url === "https://token.actions.githubusercontent.com/.well-known/jwks" ? { ok: true, json: async () => ({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k1" }] }) } : github(url, init));
-  const env = { JOB_REPOSITORIES: "infra,web" };
+  const env = { JOB_REPOSITORIES: '{"infra":["infra"],"web":["web"],"deploy":["deploy","infra"]}' };
   const ask = (proof, more) => call("tag_release", { repository: "infra", tag: "v1.0.0", commit: main, proof, ...more }, env);
   for (const [proof, why] of [
     [job({ repository: "acme/web" }), /A job of acme\/web can't ask for infra/], [job({ repository: "evil/infra" }), /can't ask for infra/], [job({ aud: "sts.amazonaws.com" }), /must be a token for/], [job({ exp: now - 300 }), /hasn't run out/],
     [job({ iss: "https://evil.example" }), /must be a token/], [job({}, { key: stranger }), /didn't sign/], [job({}, { head: { alg: "none" } }), /didn't sign/], [job({}, { head: { kid: "k2" } }), /didn't sign/], ["a.b.c", /isn't a token/], ["x", /must be the job's own token/],
   ]) await assert.rejects(ask(proof), why);
-  await assert.rejects(ask(job({ repository: "acme/other" }), { repository: "other" }), /No job of other may ask/);
+  await assert.rejects(ask(job({ repository: "acme/other" }), { repository: "other" }), /No job may ask for this in other/);
   nothing();
   assert.equal(w.requests.length, 0, "it refuses before it signs in");
   assert.equal((await ask(job())).tagged, true);
-  assert.match(w.logs.at(-1), /"asked":\{"run":"7","by":"dan"\}/);
+  assert.equal((await ask(job({ repository: "acme/deploy" }))).commit, main, "Terraform lets it");
+  assert.match(w.logs.at(-1), /"asked":\{"repository":"acme\/deploy","run":"7","by":"dan"\}/);
   assert.doesNotMatch(w.logs.join(), /eyJ/);
   spent();
 });

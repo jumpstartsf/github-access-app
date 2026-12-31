@@ -10,7 +10,7 @@ import { FUNCTIONS } from "./functions.mjs";
 import { installationToken, request, revoke, signIn } from "./github.mjs";
 import { refuse, RefusedError } from "./input.mjs";
 import { appId, NotReadyError, signer } from "./key.mjs";
-import { sameRepo } from "./proof.mjs";
+import { mayAsk } from "./proof.mjs";
 
 const list = (text) => (text ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -19,7 +19,7 @@ export function configuration(env) {
   const spec = FUNCTIONS[env.FUNCTION];
   if (!spec) throw new Error(`FUNCTION is ${env.FUNCTION}, which isn't one of ${Object.keys(FUNCTIONS).join(", ")}`);
   if (!env.ORG || !/^\d*$/.test(env.APP_ID ?? "") || !list(env.KEYS).length) throw new Error("ORG and KEYS have to be set, and APP_ID has to be a number");
-  return { name: env.FUNCTION, spec, org: env.ORG, appId: env.APP_ID, appParameter: env.APP_PARAMETER, keys: list(env.KEYS), repositories: list(env.REPOSITORIES), machines: JSON.parse(env.MACHINES || "{}"), jobs: list(env.JOB_REPOSITORIES) };
+  return { name: env.FUNCTION, spec, org: env.ORG, appId: env.APP_ID, appParameter: env.APP_PARAMETER, keys: list(env.KEYS), repositories: list(env.REPOSITORIES), machines: JSON.parse(env.MACHINES || "{}"), jobs: env.JOB_REPOSITORIES ? JSON.parse(env.JOB_REPOSITORIES) : undefined };
 }
 
 export async function run(event, env, { kms, readParameter, alias, wait = pause, log = console.log, ...options } = {}) {
@@ -83,7 +83,7 @@ async function work(c, token, note, event, options) {
     input = c.spec.read(event);
     const { repository } = input;
     if (c.repositories.length && !c.repositories.includes(repository)) refuse(`This isn't allowed to work on ${repository}.`);
-    if (c.spec.jobs) asked = await sameRepo({ org: c.org, repository, jobs: c.jobs, options }, input.proof);
+    if (c.spec.jobs) asked = await mayAsk({ org: c.org, repository, jobs: c.jobs, options }, input.proof);
     made = await token(c.spec.needs(input), [repository]);
     const api = (method, path, body) => request(made.token, method, `/repos/${c.org}/${repository}${path}`, body, options);
     const result = await c.spec.work({ api, or, org: c.org, repository, bot: made.bot }, input);

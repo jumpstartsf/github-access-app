@@ -107,7 +107,7 @@ run "jobs_share_a_role_for_one_function" {
   variables {
     functions = {
       read_settings = { callers = ["plan-role"] }
-      tag_release   = { jobs = ["repo:acme/web:environment:release", "repo:acme@1/api@2:environment:release"] }
+      tag_release   = { jobs = ["repo:acme/web:environment:release", "repo:acme@1/api@2:environment:release"], releases = { api = ["docs"] } }
     }
   }
   assert {
@@ -126,8 +126,8 @@ run "jobs_share_a_role_for_one_function" {
     error_message = "The role calls its function and does nothing else."
   }
   assert {
-    condition     = aws_lambda_function.this["tag_release"].environment[0].variables["JOB_REPOSITORIES"] == "web,api"
-    error_message = "Only repos with a release job can be released."
+    condition     = aws_lambda_function.this["tag_release"].environment[0].variables["JOB_REPOSITORIES"] == jsonencode({ web = ["web"], api = ["api", "docs"] })
+    error_message = "A job releases its own repo, and the others it is given."
   }
 }
 

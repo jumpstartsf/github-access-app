@@ -272,7 +272,7 @@ pull request does, once the people your policy names approve it.
 secret in it.
 
 **`tag_release`** releases only repos whose jobs you listed, and with a job's `proof`, only the repo that
-job runs in. It never moves a release or tags an older version than the newest. It tags only:
+job runs in. `releases = { deploy = ["api"] }` lets the jobs of `deploy` release `api` too. It never moves a release or tags an older version than the newest. It tags only:
 
 - a commit on the default branch, or
 - a hotfix: the latest release plus one pull request, and nothing else that is waiting. It needs as
