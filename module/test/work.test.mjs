@@ -1,5 +1,6 @@
 // The functions that do the work themselves, against a repo that lives in memory.
 import assert from "node:assert/strict";
+import { createSign, generateKeyPairSync } from "node:crypto";
 import { beforeEach, test } from "node:test";
 import { run } from "../src/index.mjs";
 import { repo } from "./repo.mjs";
@@ -344,6 +345,39 @@ test("a hotfix is the latest release plus the fix, and nothing else", async () =
   Object.assign(r.pulls[0], { draft: false });
   await assert.rejects(tag({ ...event, commit: r.pulls[0].head.sha, tag: "v1.1.0" }), /next patch of the latest release, v1.0.0/);
   nothing();
+});
+
+test("a hotfix needs an author GitHub knows for each commit", async () => {
+  const event = await hotfix();
+  for (const who of [{ by: undefined }, { by: null }]) {
+    Object.assign(r.objects.get(event.commit), who);
+    await assert.rejects(tag(event), /doesn't know who wrote/);
+  }
+  nothing();
+});
+
+test("a job releases only the repo it runs in", async () => {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 }), stranger = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+  const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url"), now = Date.now() / 1000;
+  const job = (more = {}, { key = privateKey, head = {} } = {}) => {
+    const text = `${part({ alg: "RS256", kid: "k1", ...head })}.${part({ iss: "https://token.actions.githubusercontent.com", aud: "github-access-app", exp: now + 300, nbf: now - 300, repository: "acme/infra", run_id: "7", actor: "dan", ...more })}`;
+    return `${text}.${createSign("RSA-SHA256").update(text).sign(key, "base64url")}`;
+  };
+  const github = w.options.fetch;
+  w.options.fetch = async (url, init) => (url === "https://token.actions.githubusercontent.com/.well-known/jwks" ? { ok: true, json: async () => ({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k1" }] }) } : github(url, init));
+  const env = { JOB_REPOSITORIES: "infra,web" };
+  const ask = (proof, more) => call("tag_release", { repository: "infra", tag: "v1.0.0", commit: main, proof, ...more }, env);
+  for (const [proof, why] of [
+    [job({ repository: "acme/web" }), /A job of acme\/web can't ask for infra/], [job({ repository: "evil/infra" }), /can't ask for infra/], [job({ aud: "sts.amazonaws.com" }), /must be a token for/], [job({ exp: now - 300 }), /hasn't run out/],
+    [job({ iss: "https://evil.example" }), /must be a token/], [job({}, { key: stranger }), /didn't sign/], [job({}, { head: { alg: "none" } }), /didn't sign/], [job({}, { head: { kid: "k2" } }), /didn't sign/], ["a.b.c", /isn't a token/], ["x", /must be the job's own token/],
+  ]) await assert.rejects(ask(proof), why);
+  await assert.rejects(ask(job({ repository: "acme/other" }), { repository: "other" }), /No job of other may ask/);
+  nothing();
+  assert.equal(w.requests.length, 0, "it refuses before it signs in");
+  assert.equal((await ask(job())).tagged, true);
+  assert.match(w.logs.at(-1), /"asked":\{"run":"7","by":"dan"\}/);
+  assert.doesNotMatch(w.logs.join(), /eyJ/);
+  spent();
 });
 
 test("a release takes only what it knows", async () => {

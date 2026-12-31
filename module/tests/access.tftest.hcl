@@ -125,6 +125,10 @@ run "jobs_share_a_role_for_one_function" {
     condition     = length(jsondecode(aws_iam_role_policy.job["tag_release"].policy).Statement) == 1 && jsondecode(aws_iam_role_policy.job["tag_release"].policy).Statement[0].Action == "lambda:InvokeFunction"
     error_message = "The role calls its function and does nothing else."
   }
+  assert {
+    condition     = aws_lambda_function.this["tag_release"].environment[0].variables["JOB_REPOSITORIES"] == "web,api"
+    error_message = "Only repos with a release job can be released."
+  }
 }
 
 run "jobs_of_pull_requests" {

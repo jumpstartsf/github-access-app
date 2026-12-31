@@ -154,7 +154,7 @@ the next table.
 | A partner with `read_activity` | The same for code and workflow runs |
 | A partner with `open_pull_request` | Propose a change to [a few kinds of file](../README.md#what-the-ones-without-a-token-refuse). Your CI runs it before you review it, and a new library or Dockerfile is code too, so give pull request jobs no secrets they don't need |
 | A partner with `merge_pull_request` | Move your repos to a newer release of Jumpstart's code once the checks pass. Leave it out where a person should decide |
-| Jobs of `tag_release` | Release any repo the app is on, by the rules in [the README](../README.md#what-the-ones-without-a-token-refuse) |
+| Jobs of `tag_release` | Release a repo whose jobs you listed, by the rules in [the README](../README.md#what-the-ones-without-a-token-refuse) |
 | Machines of `manage_runners` | Add a runner to the organization, and remove any. Protect the machine as you would the secrets of the jobs it runs, and use runner groups to limit which repos your runners serve |
 
 To take access away, remove the caller and apply. A token it already has works until it runs out. A machine can

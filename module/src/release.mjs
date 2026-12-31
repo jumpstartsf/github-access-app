@@ -1,9 +1,10 @@
 // Tags a release and publishes it. It gives no token. It tags only a commit on
 // main, or an approved hotfix: the latest release plus one pull request.
 import { kinds, refuse, take } from "./input.mjs";
+import { proof } from "./proof.mjs";
 
 export const read = (event) => take(event, {
-  repository: kinds.repository, tag: kinds.release, commit: kinds.commit, "hotfix?": kinds.number, "message?": kinds.body, "move_major?": kinds.yes,
+  repository: kinds.repository, tag: kinds.release, commit: kinds.commit, "hotfix?": kinds.number, "message?": kinds.body, "move_major?": kinds.yes, "proof?": proof,
 });
 
 export const permissions = () => ({ contents: "write", pull_requests: "read" });
@@ -27,7 +28,10 @@ async function approved({ api }, number, author, commit, main) {
   const last = new Map();
   for (const r of await list(`/pulls/${number}/reviews`)) if (r.user && ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(r.state)) last.set(r.user.login, r);
   if ([...last.values()].some((r) => r.state === "CHANGES_REQUESTED")) refuse(`Someone asked for changes on #${number}.`);
-  const writers = new Set([author, ...(await list(`/pulls/${number}/commits`)).flatMap((c) => [c.author?.login, c.committer?.login])]);
+  const commits = await list(`/pulls/${number}/commits`);
+  const unknown = commits.find((c) => !c.author?.login || !c.committer?.login);
+  if (unknown) refuse(`GitHub doesn't know who wrote ${unknown.sha.slice(0, 12)} in #${number}, so nobody can tell whether they approved it themselves. Commit it with an email address that is on a GitHub account.`);
+  const writers = new Set([author, ...commits.flatMap((c) => [c.author.login, c.committer.login])]);
   const rights = [];
   for (const [who, r] of last) if (r.state === "APPROVED" && r.commit_id === commit && !writers.has(who)) rights.push((await api("GET", `/collaborators/${encodeURIComponent(who)}/permission`)).permission);
   const count = rights.filter((p) => p === "write" || p === "admin").length;

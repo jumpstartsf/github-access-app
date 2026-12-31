@@ -42,7 +42,7 @@ export const FUNCTIONS = {
   merge_pull_request: { gives: "work", permissions: merge.permissions(), read: merge.read, needs: merge.permissions, work: merge.work },
   // Runs a waiting run's jobs on GitHub's runners, through the repo's own workflow.
   move_waiting_jobs: { gives: "work", permissions: fallback.permissions(), read: fallback.read, needs: fallback.permissions, work: fallback.work },
-  tag_release: { gives: "work", permissions: { contents: "write", pull_requests: "read" }, read: release.read, needs: release.permissions, work: release.work },
+  tag_release: { gives: "work", jobs: true, permissions: { contents: "write", pull_requests: "read" }, read: release.read, needs: release.permissions, work: release.work },
   // A page where people ask for access: files the request, and reads what it needs to show.
   request_access: { gives: "work", permissions: { contents: "read", issues: "write", pull_requests: "read" }, read: accessRequest.read, needs: accessRequest.permissions, work: accessRequest.work, logged: accessRequest.logged },
   // Points the app's webhook at the SIEM's receiver. It uses no permission: only the app itself may.
