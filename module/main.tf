@@ -17,7 +17,7 @@ locals {
   region     = data.aws_region.current.region
 
   descriptions = {
-    read_settings      = "Gives a token that reads the organization's settings and repos, for Terraform plans."
+    read_settings      = "Gives a token that reads the settings of the organization and its repos, without code, for Terraform plans."
     change_settings    = "Gives a token that changes the organization's settings and repos, for Terraform applies."
     add_runner         = "Adds a runner for one job to the machine that asks, with that machine's labels only, and removes it."
     manage_runners     = "Gives a token that adds and removes the organization's self-hosted runners, for the machines that run them."
