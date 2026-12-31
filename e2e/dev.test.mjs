@@ -221,11 +221,13 @@ test("request-access files a request that starts the repo's workflow, and reads 
   assert.match((await ask({ repository: OFF_LIMITS, list: "requests" })).refused, /isn't allowed to work on/);
 });
 
-// The dev app's webhook is off, so nothing goes to these addresses, which nobody has.
+// Nobody has these addresses, so nothing reads what GitHub sends there. While the dev app's
+// webhook is off in its settings, this shows only that the function says so.
 test("set-webhook points the app's webhook at one Lambda function, and nowhere else", async () => {
   const secret = randomBytes(32).toString("hex"), at = (letter) => `https://${letter.repeat(40)}.lambda-url.us-west-2.on.aws/`;
   const ask = (more) => invoke("siem", "set-webhook", { url: at("a"), secret, ...more });
   const first = await ask({ url: at("b") });
+  if (first.refused) return assert.match(first.refused, /^The app's webhook is off\..*\/settings\/apps\/jumpstart-sf-dev$/);
   assert.deepEqual([first.body?.url, first.body?.app], [at("b"), "jumpstart-sf-dev"], first.error);
   assert.equal((await ask()).body?.changed, true);
   assert.equal((await ask()).body?.changed, false);

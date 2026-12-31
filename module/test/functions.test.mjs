@@ -154,6 +154,13 @@ test("points the app's webhook at a function, once, and never says its secret", 
   assert.doesNotMatch(w.logs.join(), /ssss|tttt/);
 });
 
+test("says who can turn the webhook on when it's off, which isn't an alarm", async () => {
+  const w = world();
+  w.hook = null;
+  await assert.rejects(run(HOOK, env("set_webhook"), w.options), /webhook is off.*organizations\/acme\/settings\/apps\/acme-jumpstart$/);
+  assert.deepEqual(await run({ check: true }, env("set_webhook"), w.options), { ok: true });
+});
+
 test("a webhook goes to a Lambda function, and nowhere else", async () => {
   const w = world();
   for (const more of [{ url: "https://evil.example/" }, { url: "http://abcdefghij0123456789.lambda-url.us-west-2.on.aws/" }, { url: "https://abcdefghij0123456789.lambda-url.us-west-2.on.aws.evil.example/" }, { secret: "short" }, { insecure_ssl: "1" }]) {
