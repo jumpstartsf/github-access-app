@@ -427,7 +427,7 @@ resource "aws_rolesanywhere_profile" "machine" {
 
 resource "aws_cloudwatch_event_rule" "check" {
   for_each            = local.slugs
-  name                = "${var.name}-${each.value}-check-rule"
+  name                = "${var.name}-${each.value}-rule"
   description         = "Checks every hour that the ${each.value} function still works."
   schedule_expression = "rate(1 hour)"
   tags                = var.tags
