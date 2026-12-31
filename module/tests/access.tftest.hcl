@@ -91,6 +91,10 @@ run "every_function" {
     condition     = length(aws_iam_role_policy.caller) == 5 && alltrue([for f in aws_lambda_function.this : length(f.function_name) <= 64 && length(f.description) <= 256])
     error_message = "Each function has its own name, description and callers."
   }
+  assert {
+    condition     = length(distinct([for r in aws_cloudwatch_event_rule.check : r.name])) == length(aws_lambda_function.this) && alltrue([for r in aws_cloudwatch_event_rule.check : length(r.name) <= 64])
+    error_message = "Each function has an hourly check of its own: AWS lets one rule call only five."
+  }
 }
 
 run "unknown_function" {
