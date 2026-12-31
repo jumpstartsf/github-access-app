@@ -422,18 +422,20 @@ resource "aws_rolesanywhere_profile" "machine" {
 
 # ---- The hourly check ----------------------------------------------------------
 # Gets a real token and gives it back. Fails within the hour when someone deletes
-# the key, uninstalls the app or takes a permission away.
+# the key, uninstalls the app or takes a permission away. A rule each, because one
+# takes only five functions.
 
 resource "aws_cloudwatch_event_rule" "check" {
-  name                = "${var.name}-check-rule"
-  description         = "Checks every hour that each function still works."
+  for_each            = local.slugs
+  name                = "${var.name}-${each.value}-check-rule"
+  description         = "Checks every hour that the ${each.value} function still works."
   schedule_expression = "rate(1 hour)"
   tags                = var.tags
 }
 
 resource "aws_cloudwatch_event_target" "check" {
   for_each  = { for f, slug in local.slugs : f => slug if local.app_id != null }
-  rule      = aws_cloudwatch_event_rule.check.name
+  rule      = aws_cloudwatch_event_rule.check[each.key].name
   target_id = each.value
   arn       = aws_lambda_alias.live[each.key].arn
   input     = jsonencode({ check = true })
@@ -446,7 +448,7 @@ resource "aws_lambda_permission" "check" {
   qualifier     = aws_lambda_alias.live[each.key].name
   action        = "lambda:InvokeFunction"
   principal     = "events.amazonaws.com"
-  source_arn    = aws_cloudwatch_event_rule.check.arn
+  source_arn    = aws_cloudwatch_event_rule.check[each.key].arn
 }
 
 # A failed check is tried twice more within three minutes, so one bad moment at
