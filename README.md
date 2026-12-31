@@ -176,6 +176,7 @@ false when the run is over or has moved already.
 | `repository`, `tag`, `commit` | The tag looks like `v1.2.3` |
 | `hotfix`, `message` | Optional: the number of the hotfix's pull request, and a message for the tag |
 | `move_major` | Optional: `true` also moves `v1` to this release |
+| `proof` | Optional for now: the job's [token from GitHub](https://docs.github.com/en/actions/reference/security/oidc), asked for with the audience `github-access-app`. It shows which repo the job runs in |
 
 | `request_access` | |
 | --- | --- |
@@ -255,12 +256,13 @@ pull request does, once the people your policy names approve it.
 **`set_webhook`** takes only the address of a Lambda function, and can't choose the events. The answer never has the
 secret in it.
 
-**`tag_release`** never moves a release or tags an older version than the newest. It tags only:
+**`tag_release`** releases only repos whose jobs you listed, and with a job's `proof`, only the repo that
+job runs in. It never moves a release or tags an older version than the newest. It tags only:
 
 - a commit on the default branch, or
 - a hotfix: the latest release plus one pull request, and nothing else that is waiting. It needs as
   many approvals of that exact commit as the default branch asks for, by people who didn't write
-  it, one of them an admin.
+  it, one of them an admin. GitHub has to know who wrote each commit.
 
 ## When something goes wrong
 

@@ -35,6 +35,8 @@ locals {
     for f, v in var.functions : [for role in v.callers : { function = f, role = role }]
   ]) : "${c.function}/${c.role}" => c }
   jobs = { for f, v in var.functions : f => v.jobs if length(v.jobs) > 0 }
+  # The repos whose jobs may release. A subject may have GitHub's IDs in it: repo:acme@1/web@2:...
+  job_repositories = distinct([for j in try(local.jobs["tag_release"], []) : regex("^repo:[^/]+/([^:@]+)", j)[0]])
   # Every function that takes partners has the same ones (variables.tf).
   partners          = try([for v in values(var.functions) : v.partners if length(v.partners) > 0][0], [])
   partner_functions = [for f, v in var.functions : f if length(v.partners) > 0]
@@ -196,7 +198,9 @@ resource "aws_lambda_function" "this" {
       APP_ID       = local.app_id == null ? "" : tostring(local.app_id)
       KEYS         = join(",", [for k in var.keys : aws_kms_external_key.this[k].arn])
       REPOSITORIES = join(",", var.only_repositories)
-      }, local.look_up_app ? {
+      }, each.key == "tag_release" && length(var.functions[each.key].callers) == 0 ? {
+      JOB_REPOSITORIES = join(",", local.job_repositories)
+      } : {}, local.look_up_app ? {
       APP_PARAMETER = local.app_parameter # read only while APP_ID is empty
     } : {})
   }

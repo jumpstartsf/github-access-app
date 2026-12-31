@@ -284,4 +284,8 @@ test("tag-release tags main, never moves a release, and refuses a commit that is
   assert.match((await invoke("release", "tag-release", { repository: REPO, tag: next, commit: stray })).refused, /isn't on main/);
   assert.match((await invoke("release", "tag-release", { repository: REPO, tag, commit: stray })).refused, /already exists/);
   assert.match((await invoke("release", "tag-release", { repository: OFF_LIMITS, tag, commit })).refused, /isn't allowed to work on/);
+  // This job runs in the service's own repo, so it can prove that and nothing else.
+  const ask = (audience) => fetch(`${process.env.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${audience}`, { headers: { Authorization: `bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` } }).then(async (r) => (await r.json()).value);
+  assert.match((await invoke("release", "tag-release", { repository: REPO, tag: next, commit, proof: await ask("github-access-app") })).refused, /A job of jumpstartsf\/github-access-app can't ask for/);
+  assert.match((await invoke("release", "tag-release", { repository: REPO, tag: next, commit, proof: await ask("sts.amazonaws.com") })).refused, /must be a token for github-access-app/);
 });

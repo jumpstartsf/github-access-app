@@ -10,6 +10,7 @@ import { FUNCTIONS } from "./functions.mjs";
 import { installationToken, request, revoke, signIn } from "./github.mjs";
 import { refuse, RefusedError } from "./input.mjs";
 import { appId, NotReadyError, signer } from "./key.mjs";
+import { sameRepo } from "./proof.mjs";
 
 const list = (text) => (text ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -18,7 +19,7 @@ export function configuration(env) {
   const spec = FUNCTIONS[env.FUNCTION];
   if (!spec) throw new Error(`FUNCTION is ${env.FUNCTION}, which isn't one of ${Object.keys(FUNCTIONS).join(", ")}`);
   if (!env.ORG || !/^\d*$/.test(env.APP_ID ?? "") || !list(env.KEYS).length) throw new Error("ORG and KEYS have to be set, and APP_ID has to be a number");
-  return { name: env.FUNCTION, spec, org: env.ORG, appId: env.APP_ID, appParameter: env.APP_PARAMETER, keys: list(env.KEYS), repositories: list(env.REPOSITORIES) };
+  return { name: env.FUNCTION, spec, org: env.ORG, appId: env.APP_ID, appParameter: env.APP_PARAMETER, keys: list(env.KEYS), repositories: list(env.REPOSITORIES), jobs: list(env.JOB_REPOSITORIES) };
 }
 
 export async function run(event, env, { kms, readParameter, wait = pause, log = console.log, ...options } = {}) {
@@ -76,18 +77,19 @@ const or = (status, value) => (e) => { if (e.status === status) return value; th
 
 /** Runs one request of a function that does the work, with a token for its one repo that ends with it. */
 async function work(c, token, note, event, options) {
-  let input, made;
+  let input, made, asked;
   try {
     input = c.spec.read(event);
     const { repository } = input;
     if (c.repositories.length && !c.repositories.includes(repository)) refuse(`This isn't allowed to work on ${repository}.`);
+    if (c.spec.jobs) asked = await sameRepo({ org: c.org, repository, jobs: c.jobs, options }, input.proof);
     made = await token(c.spec.needs(input), [repository]);
     const api = (method, path, body) => request(made.token, method, `/repos/${c.org}/${repository}${path}`, body, options);
     const result = await c.spec.work({ api, or, org: c.org, repository, bot: made.bot }, input);
-    note({ did: c.spec.logged?.(result) ?? result, repository });
+    note({ did: c.spec.logged?.(result) ?? result, repository, ...(asked ? { asked } : {}) });
     return result;
   } catch (e) {
-    note({ [e instanceof RefusedError ? "refused" : "failed"]: e.message, repository: input?.repository });
+    note({ [e instanceof RefusedError ? "refused" : "failed"]: e.message, repository: input?.repository, ...(asked ? { asked } : {}) });
     throw e;
   } finally {
     if (made) await revoke(made.token, options);

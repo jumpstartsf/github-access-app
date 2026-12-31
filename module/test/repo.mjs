@@ -19,7 +19,7 @@ export function repo(name = "infra") {
     const object = sha && r.objects.get(sha);
     return object?.object ?? sha;
   };
-  const shown = (c) => { const o = r.objects.get(c); return { sha: c, author: { login: o.by }, commit: { verification: { verified: o.by === BOT && o.forged !== "unsigned" } }, committer: { login: o.forged ? "eve" : "web-flow" }, parents: o.parents.map((sha) => ({ sha })) }; };
+  const shown = (c) => { const o = r.objects.get(c); return { sha: c, author: o.by ? { login: o.by } : null, commit: { verification: { verified: o.by === BOT && o.forged !== "unsigned" } }, committer: { login: o.forged ? "eve" : "web-flow" }, parents: o.parents.map((sha) => ({ sha })) }; };
   const changed = (a, b) => {
     const [was, is] = [r.files(a), r.files(b)];
     return [...new Set([...Object.keys(was), ...Object.keys(is)])].filter((f) => was[f] !== is[f]).map((filename) => ({ filename, status: !(filename in was) ? "added" : !(filename in is) ? "removed" : "modified" }));
