@@ -7,7 +7,7 @@
 | `clients/` | What a machine outside AWS runs to get a token |
 | `dev/` | Jumpstart's own dev copy, and in `setup-page/` one to try the setup page with |
 | `e2e/` | Tests of the dev copy, with the real GitHub and AWS |
-| `docs/` | [The setup page](docs/setup-page.md): how it works, and the fallback |
+| `docs/` | [How it works](docs/how-it-works.md), [looking after it](docs/looking-after-it.md) and [the setup page](docs/setup-page.md) |
 
 ## Tests on your machine
 
@@ -34,7 +34,8 @@ GitHub and KMS are simulated in `module/test/world.mjs`. The signature is checke
    vulnerability that companies have. Jumpstart's own copy of the service creates the tag, so
    this repo holds no GitHub key.
 
-If a test fails, nothing is released until a later merge passes. The tests also run every night.
+If a test fails, nothing is released until a later merge passes. The tests also run every night, and
+`rehearse.yml` rehearses [cutting off a machine](docs/looking-after-it.md#cut-off-a-machine) every three months.
 
 The setup page (`setup.mjs`, `setup.tf`) needs a person's clicks, so a release tests it only with a
 simulated GitHub and KMS. After changing it, try it for real:

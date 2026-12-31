@@ -99,7 +99,7 @@ load the new key into the new alias.
 ## Later
 
 - **A new key for the same app** takes a key file, because GitHub makes one only in the app's
-  settings. The README's [Replacing the key](../README.md#when-something-goes-wrong) has the steps.
+  settings. [Replace the key](looking-after-it.md#replace-the-key) has the steps.
 - **A new app** can be made with the page. Until step 3 is done, what uses the old app doesn't work:
   1. Delete the saved ID: `aws ssm delete-parameter --name /github-access/aws-mgmt-github-access/app-id`
   2. Add a name to `keys` and apply.

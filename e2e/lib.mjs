@@ -49,6 +49,7 @@ export async function machineToken() {
     const { key, certificate } = JSON.parse(saved);
     await Promise.all([writeFile(join(folder, "machine.key"), key, { mode: 0o600 }), writeFile(join(folder, "machine.crt"), certificate)]);
     const env = { PATH: process.env.PATH, HOME: folder }; // nothing of this job's own sign-in
+    await execute("python3", ["clients/machine.py", "helper"], { env });
     const token = (await execute("python3", ["clients/machine.py", "token", folder, settings], { env })).stdout.trim();
     console.log(`::add-mask::${token}`);
     return token;
