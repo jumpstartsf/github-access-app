@@ -191,7 +191,7 @@ test("merge-pull-request merges its own one only after its checks", async () => 
     let r = await merge(number, commit);
     for (const end = Date.now() + 180_000; r.body?.waiting && Date.now() < end; r = await merge(number, commit)) await new Promise((done) => setTimeout(done, 5_000));
     assert.equal(r.body?.merged, true, r.error ?? r.body?.waiting);
-    const { merged_at } = (await github(read, "GET", `${repo}/pulls/${number}`)).body;
+    const merged_at = (await github(read, "GET", `${repo}/commits/main`)).body.commit.committer.date;
     const { workflow_runs: runs } = (await github(read, "GET", `${repo}/actions/runs?head_sha=${commit}`)).body;
     assert.ok(runs.length && runs.every((run) => run.conclusion === "success" && run.updated_at <= merged_at), "it merged before its checks had passed");
     assert.equal(await now(), text);
@@ -274,7 +274,7 @@ test("move-waiting-jobs gets a run that waits for a machine done on GitHub's run
   let number;
   try {
     const made = await invoke("changes", "open-pull-request", {
-      repository: REPO, branch, commit: await main(), title: "Test: a run that waits for a machine", body: "github-access-app's tests opened this, and close it.", files: [{ path: "e2e-waiting.txt", content: `${new Date().toISOString()}\n` }],
+      repository: REPO, branch, commit: await main(), title: "Test: a run that waits for a machine", body: "github-access-app's tests opened this, and close it.", files: [{ path: "e2e/uv.lock", content: `${new Date().toISOString()}\n` }],
     });
     assert.ok(made.body?.opened, made.error);
     number = made.body.number;
