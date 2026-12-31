@@ -8,3 +8,4 @@ module/build/
 *.key
 .env
 __pycache__/
+clients/aws_signing_helper*

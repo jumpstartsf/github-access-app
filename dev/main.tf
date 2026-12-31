@@ -30,6 +30,12 @@ variable "test_machine" {
   type        = string
 }
 
+variable "spare_machine" {
+  description = "The certificate of a second machine, only while rehearse-cut-off.sh runs."
+  type        = string
+  default     = ""
+}
+
 locals {
   # Jumpstart-sf Dev's App ID, from its settings page. It isn't a secret.
   app_id = 6462297
@@ -41,7 +47,7 @@ module "access" {
   name   = "aws-dev-github-access"
   github = { org = "jumpstartsf", app_id = local.app_id }
   functions = {
-    manage_runners     = { machines = { test = var.test_machine } }
+    manage_runners     = { machines = merge({ test = var.test_machine }, var.spare_machine == "" ? {} : { spare = var.spare_machine }) }
     read_settings      = { callers = ["aws-dev-github-access-test-plan-role"] }
     change_settings    = { callers = ["aws-dev-github-access-test-apply-role"] }
     open_pull_request  = { callers = ["aws-dev-github-access-test-changes-role"] }
@@ -53,6 +59,7 @@ module "access" {
     request_access     = { callers = ["aws-dev-github-access-test-portal-role"] }
     tag_release        = { callers = ["aws-dev-github-access-test-release-role"] }
   }
+  keys                 = ["1", "2"] # 2 is for rehearsing a key replacement (docs/looking-after-it.md)
   only_repositories    = ["github-access-app-test"]
   permissions_boundary = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:policy/aws-org-workload-boundary-policy"
 }
@@ -68,6 +75,10 @@ resource "aws_ssm_parameter" "test_machine_settings" {
 
 output "functions" {
   value = module.access.functions
+}
+
+output "machines" {
+  value = module.access.machines
 }
 
 output "not_ready" {

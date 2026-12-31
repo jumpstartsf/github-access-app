@@ -2,31 +2,43 @@
 """A machine outside AWS gets a GitHub token from the GitHub access app.
 
 It signs in to AWS with a certificate (IAM Roles Anywhere), so there is no AWS key and
-no GitHub key on it. The private key is made here and never leaves the machine.
+no GitHub key on it. The private key is made here and never leaves the machine. AWS's own
+sign-in helper uses it, and curl signs the call.
 
   python3 machine.py new <folder> <name>          makes the key, and prints the certificate to
                                                   list in the module's functions.*.machines.
                                                   For a new key, delete the folder first
+  python3 machine.py helper                       gets AWS's sign-in helper, next to this file
   python3 machine.py token <folder> <settings>    prints a token. settings is the machine's line
                                                   in the module's machines output
 
-Standard library only, plus the openssl command.
+Needs Python's standard library, and the openssl and curl commands (curl 7.84 or newer).
 """
 
 import base64
 import hashlib
-import hmac
 import json
 import os
+import platform
 import secrets
+import shutil
 import ssl
 import subprocess
 import sys
 import tempfile
-import urllib.error
 import urllib.request
-from datetime import datetime, timezone
 
+# AWS's helper: https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html
+# lists each release with these checksums.
+HELPER = "1.8.7"
+BUILDS = {
+    ("Linux", "x86_64"): ("X86_64/Linux/Amzn2023/aws_signing_helper", "f11193c03ec71aec6f0f7523b734ba8d439f7c85dc09fa77011ea5e67ae33061"),
+    ("Linux", "arm64"): ("Aarch64/Linux/Amzn2023/aws_signing_helper", "d2af61935d63be1b3d1d5cb17421b5d7e8ae4d40de01a257620846272cfb6bad"),
+    ("Darwin", "x86_64"): ("X86_64/MacOS/Sonoma/aws_signing_helper", "11a23d7d9c02fbf2e01c69309778db075badb1c309838a7e07ec5d264eff2b95"),
+    ("Darwin", "arm64"): ("Aarch64/MacOS/Sonoma/aws_signing_helper", "d0589f777a744c05c91668d720b8ceeded185ef29f35c97e0915d9c6163681c7"),
+    ("Windows", "x86_64"): ("X86_64/Windows/Server2022/aws_signing_helper.exe", "816e50eb8c3fa6b9a2b3b20692f18754e882e7ced1db5959c69eeb03287dc68b"),
+}
+HERE = os.path.dirname(os.path.abspath(__file__))
 KEY, CERTIFICATE, AUTHORITY = "machine.key", "machine.crt", "authority.crt"
 DAYS = "3650"
 CONFIG = """[req]
@@ -86,66 +98,81 @@ def new(folder, name):
     return der(os.path.join(folder, AUTHORITY))
 
 
-def signed_headers(algorithm, credential, sign, service, region, url, body, extra, now):
-    """AWS's Signature Version 4, for a POST. sign gives the hex signature of the text."""
-    _, _, host, path = url.split("/", 3)
-    path, _, query = path.partition("?")
-    stamp = now.strftime("%Y%m%dT%H%M%SZ")
-    headers = {"content-type": "application/json", "host": host, "x-amz-date": stamp, **extra}
-    names = ";".join(sorted(headers))
-    canonical = "\n".join(["POST", "/" + path, query, *(f"{k}:{headers[k]}" for k in sorted(headers)), "", names, hashlib.sha256(body).hexdigest()])
-    scope = f"{stamp[:8]}/{region}/{service}/aws4_request"
-    text = "\n".join([algorithm, stamp, scope, hashlib.sha256(canonical.encode()).hexdigest()])
-    del headers["host"]   # urllib sends its own, the same
-    return {**headers, "authorization": f"{algorithm} Credential={credential}/{scope}, SignedHeaders={names}, Signature={sign(text, stamp[:8])}"}
+def helper_path():
+    """Where the helper is for this machine: its folder, its place on AWS's site, and its checksum."""
+    cpu = {"amd64": "x86_64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
+    if (platform.system(), cpu) not in BUILDS:
+        raise OSError(f"AWS has no sign-in helper for {platform.system()} on {cpu}")
+    build, checksum = BUILDS[platform.system(), cpu]
+    return os.path.join(HERE, build.rpartition("/")[2]), build, checksum
 
 
-def post(url, body, headers, opener=urllib.request.urlopen):
-    request = urllib.request.Request(url, data=body, method="POST", headers=headers)
-    try:
-        with opener(request, timeout=70) as r:
-            return r.headers, json.loads(r.read() or b"null")
-    except urllib.error.HTTPError as e:
+def helper(opener=urllib.request.urlopen):
+    """Puts AWS's helper next to this file, and says where."""
+    path, build, checksum = helper_path()
+    with opener(f"https://rolesanywhere.amazonaws.com/releases/{HELPER}/{build}", timeout=120) as r:
+        data = r.read()
+    if hashlib.sha256(data).hexdigest() != checksum:
+        raise OSError(f"what AWS's site gave isn't its helper {HELPER}: the checksum is another one")
+    with open(path + ".new", "wb") as f:
+        f.write(data)
+    os.chmod(path + ".new", 0o755)
+    os.replace(path + ".new", path)
+    return path
+
+
+def run(what, command, asks=""):
+    done = subprocess.run(command, input=asks, capture_output=True, text=True, timeout=90)
+    if done.returncode:
         # Says which part of the setup AWS doesn't accept. It never holds a secret.
-        raise OSError(f"AWS answered {e.code}: {e.read(500).decode(errors='replace')}") from None
+        raise OSError(f"{what} failed: {(done.stderr or done.stdout).strip()[-500:]}")
+    return done.stdout
 
 
 class Machine:
     """settings: region, trust anchor, profile, role and function, with a comma between them."""
 
-    def __init__(self, folder, settings, opener=urllib.request.urlopen):
+    def __init__(self, folder, settings):
         try:
             self.region, self.anchor, self.profile, self.role, self.function = settings.split(",")
         except ValueError:
             raise ValueError("the machine's settings are five values with a comma between them") from None
-        self.folder, self.opener = folder, opener
+        self.folder = folder
 
-    def _session(self, now):
+    def _session(self):
+        """Fifteen minutes as the machine's role, from AWS's helper."""
         key, certificate = (os.path.join(self.folder, f) for f in (KEY, CERTIFICATE))
         if not os.path.exists(key):
             raise FileNotFoundError(f"there is no {KEY} in {self.folder}: make it with new")
-        serial = int(openssl("x509", "-in", certificate, "-noout", "-serial").decode().strip().partition("=")[2], 16)
-        url = f"https://rolesanywhere.{self.region}.amazonaws.com/sessions"
-        body = json.dumps({"durationSeconds": 900, "profileArn": self.profile, "roleArn": self.role, "trustAnchorArn": self.anchor}).encode()
-        sign = lambda text, _: openssl("dgst", "-sha256", "-sign", key, data=text.encode()).hex()
-        headers = signed_headers("AWS4-X509-ECDSA-SHA256", serial, sign, "rolesanywhere", self.region, url, body, {"x-amz-x509": der(certificate)}, now)
-        return post(url, body, headers, self.opener)[1]["credentialSet"][0]["credentials"]
+        path = helper_path()[0]
+        if not os.path.exists(path):
+            path = shutil.which("aws_signing_helper")
+        if not path:
+            raise FileNotFoundError("AWS's sign-in helper isn't here: get it with python3 machine.py helper")
+        return json.loads(run("the sign-in to AWS", [
+            path, "credential-process", "--certificate", certificate, "--private-key", key, "--region", self.region,
+            "--trust-anchor-arn", self.anchor, "--profile-arn", self.profile, "--role-arn", self.role, "--session-duration", "900"]))
 
-    def token(self, now=None):
+    def token(self):
         """The function's answer: token, expires_at and permissions."""
-        now = now or datetime.now(timezone.utc)
-        c = self._session(now)
-
-        def sign(text, day):
-            key = ("AWS4" + c["secretAccessKey"]).encode()
-            for part in (day, self.region, "lambda", "aws4_request"):
-                key = hmac.new(key, part.encode(), hashlib.sha256).digest()
-            return hmac.new(key, text.encode(), hashlib.sha256).hexdigest()
-
-        url = f"https://lambda.{self.region}.amazonaws.com/2015-03-31/functions/{self.function}/invocations?Qualifier=live"
-        headers = signed_headers("AWS4-HMAC-SHA256", c["accessKeyId"], sign, "lambda", self.region, url, b"{}", {"x-amz-security-token": c["sessionToken"]}, now)
-        answered, out = post(url, b"{}", headers, self.opener)
-        if answered.get("X-Amz-Function-Error") or not isinstance(out, dict) or not out.get("token"):
+        c = self._session()
+        # curl signs the call. It reads this from its input, so no other program sees the session.
+        call = f"""
+url = "https://lambda.{self.region}.amazonaws.com/2015-03-31/functions/{self.function}/invocations?Qualifier=live"
+aws-sigv4 = "aws:amz:{self.region}:lambda"
+user = "{c['AccessKeyId']}:{c['SecretAccessKey']}"
+header = "x-amz-security-token: {c['SessionToken']}"
+header = "content-type: application/json"
+data = "{{}}"
+"""
+        said = run("the call to AWS", ["curl", "--disable", "--silent", "--show-error", "--max-time", "70",
+                                       "--write-out", "\\n%{http_code} %header{x-amz-function-error}", "--config", "-"], call)
+        body, _, end = said.rpartition("\n")
+        status, _, failed = end.partition(" ")
+        if status != "200":
+            raise OSError(f"AWS answered {status}: {body[:500]}")
+        out = json.loads(body or "null")
+        if failed or not isinstance(out, dict) or not out.get("token"):
             why = (out.get("errorMessage") or out.get("refused")) if isinstance(out, dict) else None
             raise OSError(f"the GitHub access app gave no token: {why or 'it gave no reason'}")
         return out
@@ -154,6 +181,8 @@ class Machine:
 def main(args):
     if len(args) == 3 and args[0] == "new":
         print(new(args[1], args[2]))
+    elif args == ["helper"]:
+        print(helper())
     elif len(args) == 3 and args[0] == "token":
         print(Machine(args[1], args[2]).token()["token"])
     else:
@@ -163,5 +192,5 @@ def main(args):
 if __name__ == "__main__":
     try:
         main(sys.argv[1:])
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
         sys.exit(f"machine.py: {e}")

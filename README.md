@@ -204,11 +204,13 @@ A machine signs in to AWS with a certificate, through [IAM Roles
 Anywhere](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/introduction.html). It holds no AWS key and
 no GitHub key. All it can do is call the one function that lists it.
 
-1. **On the machine**, with Python 3 and OpenSSL, make its key. The key stays there. The command prints a
+1. **On the machine**, with Python 3, OpenSSL and curl, make its key and get [AWS's sign-in
+   helper](https://docs.aws.amazon.com/rolesanywhere/latest/userguide/credential-helper.html). The key stays there. The command prints a
    certificate, one line that isn't a secret:
 
    ```bash
-   curl -fsSLO https://raw.githubusercontent.com/jumpstartsf/github-access-app/v1.0.0/clients/machine.py
+   curl -fsSLO https://raw.githubusercontent.com/jumpstartsf/github-access-app/v1.4.0/clients/machine.py
+   python3 machine.py helper
    python3 machine.py new keys office-pc
    ```
 
@@ -225,8 +227,8 @@ no GitHub key. All it can do is call the one function that lists it.
    ```
 
 A certificate lasts ten years. Take a machine off the list and it can't sign in again. What it already has
-runs out within 75 minutes: 15 for its sign-in, and an hour for a token. If one is lost or stolen, do that and
-[remove its runners](https://docs.github.com/actions/how-tos/manage-runners/self-hosted-runners/remove-runners).
+runs out within 75 minutes: 15 for its sign-in, and an hour for a token. If one is lost or stolen, follow [these
+steps](docs/looking-after-it.md#cut-off-a-machine).
 
 ## What the ones without a token refuse
 
@@ -263,9 +265,8 @@ secret in it.
   `<name>-<function>-errors-alarm` goes off when someone uninstalls the app, deletes its key
   or takes a permission away. The function's log says what to do. Name an SNS topic in
   `alarm_actions` to be told.
-- **Replacing the key** needs no pause, but does need a key file, because GitHub makes a new key only in
-  the app's settings: add a name to `keys` (`["1", "2"]`), load the new key
-  into the new alias, then remove the old name and delete the old key on GitHub.
+- **Replacing the key** needs no pause. [The steps](docs/looking-after-it.md#replace-the-key).
+- **To stop everything at once,** suspend the app on GitHub. [How](docs/looking-after-it.md#stop-everything).
 - **A lost key** is no loss: make another in the app's settings.
 
 ## What to know first
