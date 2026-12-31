@@ -190,7 +190,7 @@ It believes the page about who is asking, so the page has to check that.
 
 The answer has `changed`, `last_delivery`, the time of the newest delivery, and `app`, the app's name in
 GitHub's addresses, which is how the SIEM knows a change that came through it. GitHub lets an app change the
-address of its webhook but not turn it on, so when that stays `null`, turn it on in the app's settings.
+address of its webhook but not turn it on, so this refuses while it is off in the app's settings.
 
 When one won't do what you ask, the answer is `{ "refused": "why" }`. Check for it: to AWS the call
 worked, so that a refusal never sets off the alarm. A real failure is an error of the function.

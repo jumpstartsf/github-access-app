@@ -38,7 +38,7 @@ export async function run(event, env, { kms, readParameter, wait = pause, log = 
     for (let i = 1; ; i++) {
       try {
         if (c.spec.as === "app") {
-          await request((await signIn(await app())).jwt, "GET", "/app/hook/config", undefined, { wait, ...options });
+          await request((await signIn(await app())).jwt, "GET", "/app", undefined, { wait, ...options });
           note({ check: "ok" });
           return { ok: true };
         }
@@ -71,6 +71,9 @@ export async function run(event, env, { kms, readParameter, wait = pause, log = 
   return made;
 }
 
+/** What to take in place of an answer GitHub gives for a normal reason. */
+const or = (status, value) => (e) => { if (e.status === status) return value; throw e; };
+
 /** Runs one request of a function that does the work, with a token for its one repo that ends with it. */
 async function work(c, token, note, event, options) {
   let input, made;
@@ -80,8 +83,6 @@ async function work(c, token, note, event, options) {
     if (c.repositories.length && !c.repositories.includes(repository)) refuse(`This isn't allowed to work on ${repository}.`);
     made = await token(c.spec.needs(input), [repository]);
     const api = (method, path, body) => request(made.token, method, `/repos/${c.org}/${repository}${path}`, body, options);
-    // What to take in place of an answer GitHub gives for a normal reason.
-    const or = (status, value) => (e) => { if (e.status === status) return value; throw e; };
     const result = await c.spec.work({ api, or, org: c.org, repository, bot: made.bot }, input);
     note({ did: c.spec.logged?.(result) ?? result, repository });
     return result;
@@ -97,7 +98,7 @@ async function work(c, token, note, event, options) {
 async function workAsApp(c, app, note, event, options) {
   try {
     const input = c.spec.read(event), { jwt } = await signIn(await app());
-    const result = await c.spec.work({ api: (method, path, body) => request(jwt, method, path, body, options) }, input);
+    const result = await c.spec.work({ api: (method, path, body) => request(jwt, method, path, body, options), or, org: c.org }, input);
     note({ did: result });
     return result;
   } catch (e) {

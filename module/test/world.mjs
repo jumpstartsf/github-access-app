@@ -35,6 +35,7 @@ export function world({ permissions = {}, installed = true, suspended = false, s
       w.tokens.set(token, made);
       return answer(201, { token, expires_at: "2026-12-30T06:00:00Z", permissions: made.permissions });
     }
+    if (app && path === "/app/hook/config" && !w.hook) return answer(404, { message: "Not Found" });
     if (app && path === "/app/hook/config") { if (method === "PATCH") Object.assign(w.hook, JSON.parse(body)); return answer(200, { ...w.hook, secret: w.hook.secret && "********" }); }
     if (app && method === "GET" && path === "/app/hook/deliveries?per_page=1") return answer(200, w.deliveries.slice(0, 1));
     if (app && method === "GET" && path === "/app") return answer(200, { slug: "acme-jumpstart" });
