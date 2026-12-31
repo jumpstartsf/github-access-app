@@ -24,6 +24,18 @@ test("read-settings reads the org's settings and the test repo", async () => {
   }
 });
 
+// What Terraform compares for a repo. GitHub leaves out what a token may not see, and a plan
+// would then show a change that isn't one.
+const COMPARED = ["name", "description", "homepage", "visibility", "archived", "topics", "is_template", "default_branch", "has_issues", "has_projects", "has_wiki",
+  "has_discussions", "allow_merge_commit", "allow_squash_merge", "allow_rebase_merge", "allow_auto_merge", "allow_update_branch", "delete_branch_on_merge",
+  "squash_merge_commit_title", "squash_merge_commit_message", "merge_commit_title", "merge_commit_message", "web_commit_signoff_required"];
+
+test("read-settings sees a repo's settings as change-settings does, and no code", async () => {
+  const [seen, all] = (await Promise.all([read, change].map((token) => github(token, "GET", `/repos/${ORG}/${REPO}`)))).map((r) => Object.fromEntries(COMPARED.map((k) => [k, r.body[k]])));
+  assert.deepEqual(seen, all);
+  for (const path of ["contents/", "git/ref/heads/main", "commits"]) assert.ok(REFUSED.includes((await github(read, "GET", `/repos/${ORG}/${REPO}/${path}`)).status), `it can read ${path}`);
+});
+
 test("read-settings can't change anything", async () => {
   const team = (await github(read, "GET", `/orgs/${ORG}/teams/${TEAM}`)).body;
   const tries = [
@@ -127,7 +139,7 @@ test("a caller can't ask for more", async () => {
 // ---- The functions that do the work themselves
 
 const repo = `/repos/${ORG}/${REPO}`;
-const main = async () => (await github(read, "GET", `${repo}/git/ref/heads/main`)).body.object.sha;
+const main = async () => (await github(change, "GET", `${repo}/git/ref/heads/main`)).body.object.sha;
 
 test("open-pull-request opens one, updates it, closes it, and leaves a person's branch alone", async () => {
   const branch = "jumpstart/e2e", commit = await main(), access = `/orgs/${ORG}/teams/${TEAM}${repo}`;
@@ -150,7 +162,7 @@ test("open-pull-request opens one, updates it, closes it, and leaves a person's 
 
     // Someone else's commit makes the branch theirs. The settings token stands in for a person: it's
     // the same app, so the commit names another author.
-    const base = (await github(read, "GET", `${repo}/git/commits/${second.body.commit}`)).body;
+    const base = (await github(change, "GET", `${repo}/git/commits/${second.body.commit}`)).body;
     const theirs = (await github(change, "POST", `${repo}/git/commits`, { message: "By someone else", tree: base.tree.sha, parents: [second.body.commit], author: { name: "Someone else", email: "nobody@example.invalid" } })).body.sha;
     assert.equal((await github(change, "PATCH", `${repo}/git/refs/heads/${branch}`, { sha: theirs })).status, 200);
     assert.match((await send("three\n")).refused, /Someone else pushed/);
@@ -168,13 +180,13 @@ test("open-pull-request refuses what it shouldn't do", async () => {
     [{ files: [{ path: "README.md", content: "x" }] }, /isn't a file this may change/],
     [{ merge: true }, /doesn't take merge/],
   ]) assert.match((await invoke("changes", "open-pull-request", { ...ask, ...more })).refused, why);
-  assert.equal((await github(read, "GET", `${repo}/git/ref/heads/jumpstart/refused`)).status, 404);
+  assert.equal((await github(change, "GET", `${repo}/git/ref/heads/jumpstart/refused`)).status, 404);
 });
 
 test("merge-pull-request merges its own one only after its checks", async () => {
   // A file that names a release there never was: the test moves it to the next one.
   const branch = "jumpstart/e2e-merge", path = "e2e/release.tf";
-  const now = async () => Buffer.from((await github(read, "GET", `${repo}/contents/${path}?ref=main`)).body.content, "base64").toString();
+  const now = async () => Buffer.from((await github(change, "GET", `${repo}/contents/${path}?ref=main`)).body.content, "base64").toString();
   const text = (await now()).replace(/(?<=ref=v0\.0\.)\d+/, (n) => Number(n) + 1);
   const merge = (number, commit) => invoke("changes", "merge-pull-request", { repository: REPO, number, commit });
   await github(change, "DELETE", `${repo}/git/refs/heads/${branch}`); // left by a run that was cut off
@@ -191,7 +203,7 @@ test("merge-pull-request merges its own one only after its checks", async () => 
     let r = await merge(number, commit);
     for (const end = Date.now() + 180_000; r.body?.waiting && Date.now() < end; r = await merge(number, commit)) await new Promise((done) => setTimeout(done, 5_000));
     assert.equal(r.body?.merged, true, r.error ?? r.body?.waiting);
-    const merged_at = (await github(read, "GET", `${repo}/commits/main`)).body.commit.committer.date;
+    const merged_at = (await github(change, "GET", `${repo}/commits/main`)).body.commit.committer.date;
     const { workflow_runs: runs } = (await github(read, "GET", `${repo}/actions/runs?head_sha=${commit}`)).body;
     assert.ok(runs.length && runs.every((run) => run.conclusion === "success" && run.updated_at <= merged_at), "it merged before its checks had passed");
     assert.equal(await now(), text);
@@ -293,13 +305,13 @@ test("move-waiting-jobs gets a run that waits for a machine done on GitHub's run
 
 test("tag-release tags main, never moves a release, and refuses a commit that isn't on main", async () => {
   const commit = await main();
-  const tags = (await github(read, "GET", `${repo}/git/matching-refs/tags/v1.0.`)).body.map((t) => Number(t.ref.split(".").at(-1)));
+  const tags = (await github(change, "GET", `${repo}/git/matching-refs/tags/v1.0.`)).body.map((t) => Number(t.ref.split(".").at(-1)));
   const tag = `v1.0.${Math.max(-1, ...tags) + 1}`;
   const made = await invoke("release", "tag-release", { repository: REPO, tag, commit });
   assert.deepEqual([made.body?.tag, made.body?.tagged], [tag, true], made.error);
-  assert.equal((await github(read, "GET", `${repo}/git/ref/tags/${tag}`)).body.object.sha, commit);
+  assert.equal((await github(change, "GET", `${repo}/git/ref/tags/${tag}`)).body.object.sha, commit);
 
-  const tree = (await github(read, "GET", `${repo}/git/commits/${commit}`)).body.tree.sha;
+  const tree = (await github(change, "GET", `${repo}/git/commits/${commit}`)).body.tree.sha;
   const stray = (await github(change, "POST", `${repo}/git/commits`, { message: "Not on main", tree, parents: [commit] })).body.sha;
   const next = `v1.0.${Number(tag.split(".").at(-1)) + 1}`;
   assert.match((await invoke("release", "tag-release", { repository: REPO, tag: next, commit: stray })).refused, /isn't on main/);
