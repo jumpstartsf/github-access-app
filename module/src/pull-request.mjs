@@ -1,5 +1,6 @@
 // Opens a pull request, brings one it opened up to date, or closes one it opened. It
 // gives no token, and there is nothing here that merges, approves or pushes to main.
+import { check, reader } from "./changes.mjs";
 import { kinds, refuse, take } from "./input.mjs";
 
 const WORKFLOW = /^\.github\/workflows\//i;
@@ -7,9 +8,9 @@ const LABELS = { "High Priority": { color: "d93f0b", description: "Look at this 
 
 const path = (v) => typeof v === "string" && v.length <= 400 && !/[\0\\]/.test(v) && v.split("/").every((part) => part && part !== "." && part !== ".." && part.toLowerCase() !== ".git");
 const files = {
-  ok: (v) => Array.isArray(v) && v.length > 0 && v.length <= 300 && v.every((f) => f && Object.keys(f).every((k) => k === "path" || k === "content") && path(f.path) && (f.content === null || typeof f.content === "string"))
+  ok: (v) => Array.isArray(v) && v.length > 0 && v.length <= 300 && v.every((f) => f && Object.keys(f).every((k) => k === "path" || k === "content") && path(f.path) && typeof f.content === "string")
     && new Set(v.map((f) => f.path)).size === v.length,
-  says: "a list of { path, content }, each file once, with content null for a file to delete",
+  says: "a list of { path, content }, each file once",
 };
 const branch = { ok: (v) => typeof v === "string" && v.length <= 200 && /^jumpstart(\/[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*)+$/.test(v) && !v.endsWith(".lock"), says: "a branch that starts with jumpstart/" };
 const labels = { ok: (v) => Array.isArray(v) && v.every((l) => Object.hasOwn(LABELS, l)), says: `some of ${Object.keys(LABELS).join(", ")}` };
@@ -23,9 +24,6 @@ export const read = (event) => take(event, event?.close !== undefined ? { reposi
 
 /** A token changes workflow files only when this pull request does, and sees the teams only to ask one. */
 export const permissions = ({ files = [], review_teams = [] }) => ({ contents: "write", pull_requests: "write", ...(review_teams.length ? { members: "read" } : {}), ...(files.some((f) => WORKFLOW.test(f.path)) ? { workflows: "write" } : {}) });
-
-/** A workflow without the releases of Jumpstart's workflows that it names. */
-const unpinned = (text) => text.replace(/((?:uses:\s*["']?jumpstartsf\/reusable-workflows\/\.github\/workflows\/[\w.-]+\.ya?ml@)|(?:repository:\s*jumpstartsf\/reusable-workflows\s+ref:\s*))v\d+(?:\.\d+\.\d+)?(?![\w.-])/g, "$1");
 
 // Someone else's commit makes a branch theirs. A merge from main doesn't.
 const ours = (bot, commits) => commits.every((c) => c.author?.login === bot || (c.parents?.length ?? 0) > 1);
@@ -55,18 +53,14 @@ export async function work(use, input) {
   const from = await api("GET", `/compare/${encodeURIComponent(main)}...${commit}?per_page=1`).catch(or(404, {}));
   if (!["identical", "behind"].includes(from.status)) refuse(`${commit} isn't on ${main}.`);
 
-  // A pushed branch can start its own workflows, so all that may change in one is
-  // the release of Jumpstart's workflows it names.
-  for (const f of files.filter((f) => WORKFLOW.test(f.path))) {
-    const now = f.content === null ? null : await api("GET", `/contents/${f.path.split("/").map(encodeURIComponent).join("/")}?ref=${commit}`).catch(or(404, null));
-    if (now?.type !== "file" || unpinned(Buffer.from(now.content, "base64").toString()) !== unpinned(f.content)) refuse(`In ${f.path}, only the release of Jumpstart's workflows may change.`);
-  }
+  const now = reader(use, commit);
+  for (let i = 0; i < files.length; i += 10) await Promise.all(files.slice(i, i + 10).map((file) => check(file, now)));
 
   const before = await api("GET", `/compare/${encodeURIComponent(main)}...${encodeURIComponent(branch)}?per_page=100`).catch(or(404, null));
   if (before && (before.total_commits > 100 || !ours(bot, before.commits))) refuse(`Someone else pushed to ${branch}, so it's theirs now.`);
 
   const base = await api("GET", `/git/commits/${commit}`);
-  const tree = await api("POST", "/git/trees", { base_tree: base.tree.sha, tree: files.map((f) => ({ path: f.path, mode: "100644", type: "blob", ...(f.content === null ? { sha: null } : { content: f.content }) })) });
+  const tree = await api("POST", "/git/trees", { base_tree: base.tree.sha, tree: files.map((f) => ({ path: f.path, mode: "100644", type: "blob", content: f.content })) });
   if (tree.sha === base.tree.sha) refuse("This changes nothing.");
   const { sha } = await api("POST", "/git/commits", { message: title, tree: tree.sha, parents: [commit] });
   if (before) await api("PATCH", `/git/refs/heads/${branch}`, { sha, force: true });

@@ -24,9 +24,9 @@ const spent = () => assert.equal(w.tokens.size, 0, "the token ends with the requ
 // ---- open_pull_request
 
 test("opens a pull request with exactly these files", async () => {
-  const made = await open({ files: [{ path: CONFIG, content: "a: 2\n" }, { path: "old.txt", content: null }, { path: "docs/new.md", content: "hi" }], labels: ["Security"] });
+  const made = await open({ files: [{ path: CONFIG, content: "a: 2\n" }, { path: "web/Dockerfile", content: "FROM b" }], labels: ["Security"] });
   assert.deepEqual(made, { number: 1, url: "https://github.com/acme/infra/pull/1", commit: r.refs.get("heads/jumpstart/updates"), opened: true });
-  assert.deepEqual(r.files(made.commit), { [CONFIG]: "a: 2\n", [WORKFLOW]: PLAN("v1.0.0"), "docs/new.md": "hi" });
+  assert.deepEqual(r.files(made.commit), { [CONFIG]: "a: 2\n", [WORKFLOW]: PLAN("v1.0.0"), "old.txt": "x", "web/Dockerfile": "FROM b" });
   assert.equal(r.refs.get("heads/main"), main);
   assert.ok(r.posts.includes("POST /issues/1/labels"));
   spent();
@@ -95,14 +95,33 @@ test("closes one of its own, says why, and does it once", async () => {
   spent();
 });
 
-test("in a workflow, only the release of Jumpstart's workflows may change", async () => {
+test("in a workflow, only the release of Jumpstart's workflows may change, to a newer one", async () => {
   const at = (content, path = WORKFLOW) => open({ files: [{ path, content }] });
-  for (const [content, path] of [[PLAN("v1.1.0", "  steal:\n    runs-on: x\n")], [PLAN("main")], [PLAN("v1.1.0").replace("jumpstartsf", "evil")], [PLAN("v1.1.0").replace("terraform-plan", "other")], [null], [PLAN("v1.1.0"), ".github/workflows/new.yml"]]) {
-    await assert.rejects(at(content, path), /only the release of Jumpstart's workflows may change/);
+  for (const [content, path] of [[PLAN("v1.1.0", "  steal:\n    runs-on: x\n")], [PLAN("main")], [PLAN("v1.1.0").replace("jumpstartsf", "evil")], [PLAN("v1.1.0").replace("terraform-plan", "other")], [PLAN("v0.9.0")], [PLAN("v1")], [PLAN("v2.0.0")], [PLAN("v1.1.0"), ".github/workflows/new.yml"]]) {
+    await assert.rejects(at(content, path), /only Jumpstart's releases may change, to newer ones/);
   }
   nothing();
   const { commit } = await at(PLAN("v1.1.0"));
   assert.equal(r.files(commit)[WORKFLOW], PLAN("v1.1.0"));
+  spent();
+});
+
+test("changes only what keeps a repo up to date", async () => {
+  const MODULE = (v, more = "") => `module "x" {\n  source = "git::https://github.com/jumpstartsf/modules.git//modules/config?ref=${v}"\n${more}}\n`;
+  const PACKAGE = (more) => JSON.stringify({ name: "web", scripts: { test: "vitest" }, dependencies: { vite: "^7.1.0", here: "workspace:*" }, ...more });
+  main = r.commit({ "infra/main.tf": MODULE("v1.0.0"), "package.json": PACKAGE(), "run.sh": "true" }, { on: [main] });
+  r.refs.set("heads/main", main);
+  const send = (path, content) => open({ commit: main, files: [{ path, content }] });
+  for (const [path, content] of [
+    ["run.sh", "false"], ["new.sh", ""], [".github/actions/x/action.yml", "x"], [".github/Dockerfile", "x"], [".github/workflows/a/package-lock.json", "{}"], [".npmrc", "x"], ["pyproject.toml", "x"], ["Dockerfile/run.sh", "x"],
+    ["infra/main.tf", MODULE("v1.1.0", '  name = "x"\n')], ["infra/main.tf", MODULE("v1.1.0").replace("jumpstartsf", "evil")], ["infra/main.tf", MODULE("v0.9.0")], ["infra/new.tf", MODULE("v1.1.0")],
+    ["package.json", PACKAGE({ scripts: { test: "evil" } })], ["package.json", PACKAGE({ dependencies: { vite: "^7.1.0", here: "workspace:*", evil: "1.0.0" } })], ["package.json", PACKAGE({ dependencies: { vite: "git+https://evil.example/x", here: "workspace:*" } })],
+    ["package.json", PACKAGE({ devDependencies: { vite: "7.2.0" } })], ["package.json", "{"], ["web/package.json", PACKAGE()],
+  ]) await assert.rejects(send(path, content), { name: "RefusedError" }, `${path} ${content}`);
+  nothing();
+  for (const [path, content] of [
+    ["infra/main.tf", MODULE("v1.2.3")], ["package.json", PACKAGE({ dependencies: { vite: "^7.2.0", here: "workspace:*" } })], ["web/pnpm-lock.yaml", "x"], ["go.sum", "x"], ["api.Dockerfile", "x"], ["infra/access-reviews/2026-q4.md", "x"],
+  ]) assert.equal(r.files((await send(path, content)).commit)[path], content);
   spent();
 });
 
@@ -125,7 +144,7 @@ test("builds only on main", async () => {
 test("refuses what it doesn't take, before it signs in", async () => {
   const bad = [
     { branch: "main" }, { branch: "jumpstart" }, { branch: "jumpstart/../main" }, { branch: "jumpstart/a..b" }, { branch: "jumpstart//a" }, { branch: "refs/heads/main" },
-    { files: [] }, { files: [{ path: "../x", content: "" }] }, { files: [{ path: "/x", content: "" }] }, { files: [{ path: ".git/config", content: "" }] }, { files: [{ path: "a", content: "", mode: "120000" }] },
+    { files: [] }, { files: [{ path: "../x", content: "" }] }, { files: [{ path: "/x", content: "" }] }, { files: [{ path: ".git/config", content: "" }] }, { files: [{ path: "a", content: "", mode: "120000" }] }, { files: [{ path: "a", content: null }] },
     { files: [{ path: "a", content: "1" }, { path: "a", content: "2" }] }, { repository: "acme/infra" }, { repository: ".." }, { commit: "main" }, { labels: ["bug"] }, { review_teams: ["acme/admins"] }, { review_teams: "admins" }, { merge: true }, { base: "release" }, { permissions: { administration: "write" } },
   ];
   for (const more of bad) await assert.rejects(open(more), { name: "RefusedError" }, JSON.stringify(more));
@@ -138,7 +157,7 @@ test("works only on the repos it was given", async () => {
 });
 
 test("the log says what it did, and never the token or the files", async () => {
-  await open({ files: [{ path: "a", content: "contents of a" }] });
+  await open({ files: [{ path: "go.sum", content: "contents of a" }] });
   await assert.rejects(open({ commit: "f".repeat(40) }));
   assert.match(w.logs[0], /"did":\{"number":1/);
   assert.match(w.logs[1], /"refused":".*isn't on main/);
@@ -148,10 +167,11 @@ test("the log says what it did, and never the token or the files", async () => {
 // ---- merge_pull_request
 
 const BOT = "acme-jumpstart[bot]";
+const update = (more) => open({ files: [{ path: WORKFLOW, content: PLAN("v1.1.0") }], ...more });
 const merge = (more) => call("merge_pull_request", { repository: "infra", number: 1, commit: r.refs.get("heads/jumpstart/updates"), ...more });
 
 test("merges what it opened once every check has passed, and once", async () => {
-  await open();
+  await update();
   r.posts = [];
   assert.deepEqual(await merge(), { number: 1, url: "https://github.com/acme/infra/pull/1", merged: true });
   assert.deepEqual(r.posts, ["PUT /pulls/1/merge"]);
@@ -161,7 +181,7 @@ test("merges what it opened once every check has passed, and once", async () => 
 });
 
 test("waits for checks, and gets the newest main first", async () => {
-  await open();
+  await update();
   r.posts = [];
   for (const [runs, state, why] of [[[], "clean", /Nothing has checked/], [["completed", "queued"], "clean", /still running/], [["completed"], "unknown", /still working out/]]) {
     Object.assign(r, { runs, state });
@@ -177,7 +197,7 @@ test("waits for checks, and gets the newest main first", async () => {
 });
 
 test("waits while GitHub hasn't noticed yet that the last check passed", async () => {
-  await open();
+  await update();
   r.posts = [];
   r.state = "blocked";
   const at = (seconds) => new Date(Date.now() - seconds * 1000).toISOString();
@@ -196,7 +216,7 @@ test("merges nothing else", async () => {
   r.pull({ head: "dan" }, "dan");
   r.refs.set("heads/feature", r.commit({ x: "2" }, { on: [main], by: BOT }));
   r.pull({ head: "feature" });
-  await open();
+  await update();
   const latest = r.refs.get("heads/jumpstart/updates");
   r.posts = [];
   await assert.rejects(merge({ number: 1, commit: mine }), /isn't a pull request this opened/);
@@ -209,7 +229,7 @@ test("merges nothing else", async () => {
   }
   r.state = "clean";
   // Someone else's commit, also one that only claims to be the app's.
-  for (const more of [{}, { by: BOT, forged: true }]) {
+  for (const more of [{}, { by: BOT, forged: "unsigned" }, { by: BOT, forged: "signed by another" }]) {
     r.refs.set("heads/jumpstart/updates", r.commit({ x: "3" }, { on: [latest], ...more }));
     await assert.rejects(merge({ number: 3 }), /Someone else pushed/);
   }
@@ -219,6 +239,22 @@ test("merges nothing else", async () => {
   r.pulls[2].base.ref = "other";
   r.pulls[2].draft = false;
   await assert.rejects(merge({ number: 3 }), /isn't from a branch/);
+  nothing();
+  spent();
+});
+
+test("leaves everything but a newer release to a person", async () => {
+  for (const [path, content] of [[CONFIG, "a: 2\n"], ["package-lock.json", "{}"], ["Dockerfile", "FROM x"]]) {
+    await open({ files: [{ path: WORKFLOW, content: PLAN("v1.1.0") }, { path, content }] });
+    r.posts = [];
+    await assert.rejects(merge(), /can't merge: .* so a person merges it/);
+    nothing();
+  }
+  // Whatever got onto the branch, it is what main would get that counts.
+  for (const files of [{ [WORKFLOW]: PLAN("v1.1.0", "  steal:\n") }, { [WORKFLOW]: PLAN("v0.1.0") }, { "old.txt": "y" }, { "infra/x.tf": "x" }, {}]) {
+    r.refs.set("heads/jumpstart/updates", r.commit(files, { on: [main], by: BOT }));
+    await assert.rejects(merge(), /can't merge: .* so a person merges it/);
+  }
   nothing();
   spent();
 });

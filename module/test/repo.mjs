@@ -19,7 +19,11 @@ export function repo(name = "infra") {
     const object = sha && r.objects.get(sha);
     return object?.object ?? sha;
   };
-  const shown = (c) => { const o = r.objects.get(c); return { sha: c, author: { login: o.by }, commit: { verification: { verified: o.by === BOT && !o.forged } }, committer: { login: "web-flow" }, parents: o.parents.map((sha) => ({ sha })) }; };
+  const shown = (c) => { const o = r.objects.get(c); return { sha: c, author: { login: o.by }, commit: { verification: { verified: o.by === BOT && o.forged !== "unsigned" } }, committer: { login: o.forged ? "eve" : "web-flow" }, parents: o.parents.map((sha) => ({ sha })) }; };
+  const changed = (a, b) => {
+    const [was, is] = [r.files(a), r.files(b)];
+    return [...new Set([...Object.keys(was), ...Object.keys(is)])].filter((f) => was[f] !== is[f]).map((filename) => ({ filename, status: !(filename in was) ? "added" : !(filename in is) ? "removed" : "modified" }));
+  };
   const no = (status = 404, message = "Not Found") => [status, { message }];
 
   r.answer = (method, path, body, may) => {
@@ -37,9 +41,9 @@ export function repo(name = "infra") {
         if (!a || !b) return no();
         const [x, y] = [r.history(a), r.history(b)], ahead = y.filter((c) => !x.includes(c)), behind = x.filter((c) => !y.includes(c));
         const shared = y.filter((c) => x.includes(c)).sort((p, n) => r.objects.get(n).at - r.objects.get(p).at)[0];
-        return [200, { status: ahead.length ? (behind.length ? "diverged" : "ahead") : behind.length ? "behind" : "identical", total_commits: ahead.length, commits: ahead.map(shown), merge_base_commit: { sha: shared } }];
+        return [200, { status: ahead.length ? (behind.length ? "diverged" : "ahead") : behind.length ? "behind" : "identical", total_commits: ahead.length, commits: ahead.map(shown), merge_base_commit: { sha: shared }, files: changed(shared, b) }];
       }
-      if ((m = /^\/contents\/(.+)$/.exec(at))) { const text = r.files(q.get("ref"))[m[1]]; return text === undefined ? no() : [200, { type: "file", content: Buffer.from(text).toString("base64") }]; }
+      if ((m = /^\/contents\/(.+)$/.exec(at))) { const text = r.files(q.get("ref"))[m[1]]; return text === undefined ? no() : [200, { type: "file", encoding: "base64", content: Buffer.from(text).toString("base64") }]; }
       if ((m = /^\/git\/commits\/(.+)$/.exec(at))) return [200, { sha: m[1], tree: { sha: r.objects.get(m[1]).tree } }];
       if ((m = /^\/git\/tags\/(.+)$/.exec(at))) return [200, { object: { sha: r.objects.get(m[1]).object } }];
       if (at === "/git/matching-refs/tags/v") return [200, [...r.refs].filter(([k]) => k.startsWith("tags/v")).map(([k, sha]) => ({ ref: `refs/${k}`, object: { sha, type: r.objects.get(sha).object ? "tag" : "commit" } }))];
