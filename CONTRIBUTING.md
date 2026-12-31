@@ -4,16 +4,18 @@
 | --- | --- |
 | `module/` | What a company installs: the Terraform, and the functions' code in `src/` |
 | `setup/` | The script that loads the app's key into KMS |
+| `clients/` | What a machine outside AWS runs to get a token |
 | `dev/` | Jumpstart's own dev copy, and in `setup-page/` one to try the setup page with |
 | `e2e/` | Tests of the dev copy, with the real GitHub and AWS |
 | `docs/` | [The setup page](docs/setup-page.md): how it works, and the fallback |
 
 ## Tests on your machine
 
-They need Node 22 or newer and Terraform, and no account:
+They need Node 22 or newer, Python 3, OpenSSL and Terraform, and no account:
 
 ```bash
 node --test module/test/*.test.mjs setup/*.test.mjs
+python3 clients/test_machine.py
 terraform -chdir=module init -backend=false && terraform -chdir=module test
 ```
 

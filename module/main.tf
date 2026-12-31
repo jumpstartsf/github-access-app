@@ -19,8 +19,14 @@ locals {
   descriptions = {
     read_settings      = "Gives a token that reads the organization's settings and repos, for Terraform plans."
     change_settings    = "Gives a token that changes the organization's settings and repos, for Terraform applies."
+    manage_runners     = "Gives a token that adds and removes the organization's self-hosted runners, for the machines that run them."
+    read_activity      = "Gives a token that reads runs, pull requests, code, runners and billing, for a service that watches them."
+    move_waiting_jobs  = "Asks a repo's own workflow to run a waiting run's jobs on GitHub's runners. Gives no token."
+    read_security      = "Gives a token that reads who owns the organization, its apps and how its repos are protected, for a SIEM."
+    set_webhook        = "Points the app's webhook at a SIEM's receiver. Gives nothing back."
     open_pull_request  = "Opens a pull request on a jumpstart/ branch, updates it, or closes it. Gives no token, and can't merge."
     merge_pull_request = "Merges a pull request that open_pull_request opened, once every check has passed."
+    request_access     = "Files a request for access as an issue, and reads the config and requests that a page for them shows. Gives no token, and no access."
     tag_release        = "Tags and publishes a release of a commit on main, or of an approved hotfix. Gives no token."
   }
   slugs = { for f in keys(var.functions) : f => replace(f, "_", "-") }
@@ -29,9 +35,15 @@ locals {
     for f, v in var.functions : [for role in v.callers : { function = f, role = role }]
   ]) : "${c.function}/${c.role}" => c }
   jobs = { for f, v in var.functions : f => v.jobs if length(v.jobs) > 0 }
-  # merge_pull_request's partners are the same ones (variables.tf).
-  partners          = try(var.functions["open_pull_request"].partners, [])
+  # Every function that takes partners has the same ones (variables.tf).
+  partners          = try([for v in values(var.functions) : v.partners if length(v.partners) > 0][0], [])
   partner_functions = [for f, v in var.functions : f if length(v.partners) > 0]
+  # Both of its functions have the same ones.
+  siem           = try([for v in values(var.functions) : v.accounts if length(v.accounts) > 0][0], [])
+  siem_functions = [for f, v in var.functions : f if length(v.accounts) > 0]
+  # Each machine calls one function.
+  machines          = merge([for f, v in var.functions : { for name, certificate in v.machines : name => { function = f, certificate = certificate } }]...)
+  machine_functions = { for f, v in var.functions : f => { manage_runners = "machine", request_access = "page" }[f] if length(v.machines) > 0 }
 
   # The setup page saves the app's ID in this parameter. Terraform only looks.
   # AWS keeps names that start with aws for itself, and var.name often does.
@@ -283,7 +295,7 @@ resource "aws_iam_role_policy" "job" {
 resource "aws_iam_role" "partner" {
   count                = length(local.partners) > 0 ? 1 : 0
   name                 = "${var.name}-partner-role"
-  description          = "Partners open pull requests through the GitHub access app with it${contains(local.partner_functions, "merge_pull_request") ? ", merge those that passed every check," : ","} and can do nothing else."
+  description          = "Partners call the GitHub access app with it: ${join(", ", [for f in local.partner_functions : local.slugs[f]])}. It can do nothing else."
   max_session_duration = 3600
   permissions_boundary = var.permissions_boundary
   tags                 = var.tags
@@ -310,6 +322,102 @@ resource "aws_iam_role_policy" "partner" {
       Resource = [for f in local.partner_functions : aws_lambda_alias.live[f].arn]
     }]
   })
+}
+
+# A role in another account of this company's takes this one on. AWS checks that role's
+# name when it calls, so it can be made later than this.
+resource "aws_iam_role" "siem" {
+  count                = length(local.siem) > 0 ? 1 : 0
+  name                 = "${var.name}-siem-role"
+  description          = "The SIEM in another account calls the GitHub access app with it: ${join(", ", [for f in local.siem_functions : local.slugs[f]])}. It can do nothing else."
+  max_session_duration = 3600
+  permissions_boundary = var.permissions_boundary
+  tags                 = var.tags
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [for arn in local.siem : {
+      Effect    = "Allow"
+      Principal = { AWS = "arn:${local.partition}:iam::${split(":", arn)[4]}:root" }
+      Action    = "sts:AssumeRole"
+      Condition = { ArnEquals = { "aws:PrincipalArn" = arn } }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "siem" {
+  count = length(aws_iam_role.siem)
+  name  = "call"
+  role  = aws_iam_role.siem[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = [for f in local.siem_functions : aws_lambda_alias.live[f].arn]
+    }]
+  })
+}
+
+# ---- Machines outside AWS ------------------------------------------------------
+# Each has a certificate authority of its own, whose key it threw away after signing
+# itself with it once. So AWS trusts that one machine, and nothing on it opens anything
+# else. Taking a machine off the list ends its access.
+
+resource "aws_rolesanywhere_trust_anchor" "machine" {
+  for_each = local.machines
+  name     = "${var.name}-${each.key}-machine"
+  enabled  = true
+  tags     = var.tags
+  source {
+    source_type = "CERTIFICATE_BUNDLE"
+    source_data {
+      x509_certificate_data = join("\n", concat(["-----BEGIN CERTIFICATE-----"], regexall(".{1,64}", each.value.certificate), ["-----END CERTIFICATE-----", ""]))
+    }
+  }
+}
+
+resource "aws_iam_role" "machine" {
+  for_each             = local.machine_functions
+  name                 = "${var.name}-${each.value}-role"
+  description          = "Machines outside AWS call the GitHub access app's ${local.slugs[each.key]} function with it, and can do nothing else."
+  max_session_duration = 3600
+  permissions_boundary = var.permissions_boundary
+  tags                 = var.tags
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "rolesanywhere.amazonaws.com" }
+      Action    = ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"]
+      Condition = {
+        ArnEquals    = { "aws:SourceArn" = [for name, a in aws_rolesanywhere_trust_anchor.machine : a.arn if local.machines[name].function == each.key] }
+        StringEquals = { "aws:SourceAccount" = local.account_id }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "machine" {
+  for_each = aws_iam_role.machine
+  name     = "call"
+  role     = each.value.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = aws_lambda_alias.live[each.key].arn
+    }]
+  })
+}
+
+resource "aws_rolesanywhere_profile" "machine" {
+  for_each         = aws_iam_role.machine
+  name             = "${var.name}-${local.machine_functions[each.key]}s"
+  enabled          = true
+  role_arns        = [each.value.arn]
+  duration_seconds = 900
+  tags             = var.tags
 }
 
 # ---- The hourly check ----------------------------------------------------------

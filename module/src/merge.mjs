@@ -8,6 +8,8 @@ export const read = (event) => take(event, { repository: kinds.repository, numbe
 // What main brings into the branch, and what is merged, may be a workflow.
 export const permissions = () => ({ contents: "write", pull_requests: "write", workflows: "write", actions: "read" });
 
+const SETTLES = 2 * 60_000;
+
 /** Merged, or waiting for something that passes by itself. What a person has to look at is a refusal. */
 export async function work({ api, or, org, repository, bot }, { number, commit }) {
   const pull = await api("GET", `/pulls/${number}`).catch(or(404, null));
@@ -32,7 +34,13 @@ export async function work({ api, or, org, repository, bot }, { number, commit }
   if (!runs.length) return answer({ waiting: "Nothing has checked it yet." });
   if (runs.some((r) => r.status !== "completed")) return answer({ waiting: "Its checks are still running." });
   if (!pull.mergeable_state || pull.mergeable_state === "unknown") return answer({ waiting: "GitHub is still working out whether it can merge." });
-  if (pull.mergeable_state !== "clean") refuse(`#${number} can't merge: ${pull.mergeable_state === "dirty" ? `it conflicts with ${main}` : "a check failed, or it needs a review"}.`);
+  if (pull.mergeable_state === "dirty") refuse(`#${number} can't merge: it conflicts with ${main}.`);
+  if (pull.mergeable_state !== "clean") {
+    // A pull request learns that its last check passed some seconds after the check does.
+    const passed = runs.every((r) => ["success", "skipped", "neutral"].includes(r.conclusion));
+    if (passed && Date.now() - Math.max(...runs.map((r) => Date.parse(r.updated_at))) < SETTLES) return answer({ waiting: "Its checks have only just passed." });
+    refuse(`#${number} can't merge: a check failed, or it needs a review.`);
+  }
   await api("PUT", `/pulls/${number}/merge`, { merge_method: "squash", sha: commit });
   return answer({ merged: true });
 }

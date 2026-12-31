@@ -39,8 +39,9 @@ It is one Lambda function with a URL, in your AWS account: [`setup.tf`](../modul
 | Why KMS never takes a second key | [Special considerations for imported key material](https://docs.aws.amazon.com/kms/latest/developerguide/importing-keys-considerations.html) |
 | Public Lambda URLs | [Control access to Lambda function URLs](https://docs.aws.amazon.com/lambda/latest/dg/urls-auth.html) |
 
-One thing GitHub's page doesn't make obvious: `hook_attributes` needs a `url` even when the webhook is
-off, or GitHub refuses the manifest. Ours is off, and the URL is only there for that.
+The app's webhook is on from the start, because GitHub lets nobody turn one on later except by hand. It
+points at this page, which ignores it, and then at nothing once the page is gone. A SIEM puts its own address
+there with `set_webhook`. Until then GitHub's attempts just fail.
 
 Others use the same flow: [RunsOn](https://runs-on.com/blog/self-serve-github-app-registration-with-manifests/),
 which also keeps the app's credentials in your AWS account,

@@ -19,8 +19,13 @@ output "job_roles" {
 }
 
 output "partner_role" {
-  description = "The ARN of the role partners open pull requests with, or null without partners."
+  description = "The ARN of the role partners call their functions with, or null without partners."
   value       = one(aws_iam_role.partner[*].arn)
+}
+
+output "siem_role" {
+  description = "The ARN of the role that accounts call their functions with, or null without any."
+  value       = one(aws_iam_role.siem[*].arn)
 }
 
 output "app_id" {
@@ -31,4 +36,11 @@ output "app_id" {
 output "setup_url" {
   description = "Where an owner of the organization creates and installs the app. null without a setup page, and once there is an app."
   value       = one([for u in aws_lambda_function_url.setup : u.function_url])
+}
+
+output "machines" {
+  description = "For each machine, the settings it signs in with (clients/machine.py). None of it is secret."
+  value = { for name, a in aws_rolesanywhere_trust_anchor.machine : name => join(",", [
+    local.region, a.arn, aws_rolesanywhere_profile.machine[local.machines[name].function].arn, aws_iam_role.machine[local.machines[name].function].arn, aws_lambda_function.this[local.machines[name].function].function_name,
+  ]) }
 }

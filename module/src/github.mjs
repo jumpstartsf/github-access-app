@@ -60,11 +60,8 @@ const RANK = { read: 1, write: 2, admin: 3 };
 export const missing = (wanted, has) => Object.entries(wanted)
   .filter(([name, level]) => (RANK[has?.[name]] ?? 0) < RANK[level]).map(([name, level]) => `${name}: ${level}`);
 
-/**
- * A token with exactly these permissions, for every repo the app is installed on,
- * or only for the ones named.
- */
-export async function installationToken({ org, appId, sign, permissions, repositories, ...options }) {
+/** The app's own sign-in, once it is known to be installed and running on the organization. */
+export async function signIn({ org, appId, sign, ...options }) {
   const jwt = await appJwt(appId, sign);
   let installation;
   try {
@@ -75,6 +72,15 @@ export async function installationToken({ org, appId, sign, permissions, reposit
     throw e;
   }
   if (installation.suspended_at) throw new GitHubError(`The app ${appId} is suspended on ${org}. An org owner can turn it back on: ${installation.html_url}`, 403);
+  return { jwt, installation };
+}
+
+/**
+ * A token with exactly these permissions, for every repo the app is installed on,
+ * or only for the ones named.
+ */
+export async function installationToken({ org, appId, sign, permissions, repositories, ...options }) {
+  const { jwt, installation } = await signIn({ org, appId, sign, ...options });
   const lacks = missing(permissions, installation.permissions);
   if (lacks.length) throw new GitHubError(`The app ${appId} lacks these permissions on ${org}: ${lacks.join(", ")}. An org owner adds them in the app's settings, then accepts them: ${installation.html_url}`, 403);
   const made = await request(jwt, "POST", `/app/installations/${installation.id}/access_tokens`, { permissions, ...(repositories?.length ? { repositories } : {}) }, options);

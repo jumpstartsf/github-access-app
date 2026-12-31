@@ -1,7 +1,7 @@
 // Calls the dev copy as its callers do: each test signs in as one caller's AWS role
 // and invokes a live function.
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -31,6 +31,27 @@ export async function invoke(role, name, payload = {}, qualifier = "live") {
     if (body?.token) console.log(`::add-mask::${body.token}`);
     if (JSON.parse(r.out).FunctionError) return { error: body.errorMessage };
     return body?.refused ? { refused: body.refused, error: body.refused } : { body };
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+}
+
+/** A runner token, asked for as a machine outside AWS does: with its certificate and clients/machine.py. */
+export async function machineToken() {
+  const folder = await mkdtemp(join(tmpdir(), "machine-")), at = "/github-access/aws-dev-github-access/test-machine";
+  const read = async (name) => {
+    const r = await aws("machine", "ssm", "get-parameter", "--region", region, "--name", name, "--with-decryption", "--query", "Parameter.Value", "--output", "text");
+    if (!r.ok) throw new Error(r.out);
+    return r.out.trim();
+  };
+  try {
+    const [saved, settings] = await Promise.all([read(at), read(`${at}-settings`)]);
+    const { key, certificate } = JSON.parse(saved);
+    await Promise.all([writeFile(join(folder, "machine.key"), key, { mode: 0o600 }), writeFile(join(folder, "machine.crt"), certificate)]);
+    const env = { PATH: process.env.PATH, HOME: folder }; // nothing of this job's own sign-in
+    const token = (await execute("python3", ["clients/machine.py", "token", folder, settings], { env })).stdout.trim();
+    console.log(`::add-mask::${token}`);
+    return token;
   } finally {
     await rm(folder, { recursive: true });
   }

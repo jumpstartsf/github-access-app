@@ -7,6 +7,8 @@ mock_provider "aws" {
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::111122223333:role/mock" } }
   mock_resource "aws_kms_external_key" { defaults = { arn = "arn:aws:kms:us-west-2:111122223333:key/mock" } }
   mock_resource "aws_lambda_alias" { defaults = { arn = "arn:aws:lambda:us-west-2:111122223333:function:mock:live" } }
+  mock_resource "aws_rolesanywhere_trust_anchor" { defaults = { arn = "arn:aws:rolesanywhere:us-west-2:111122223333:trust-anchor/mock" } }
+  mock_resource "aws_rolesanywhere_profile" { defaults = { arn = "arn:aws:rolesanywhere:us-west-2:111122223333:profile/mock" } }
   mock_resource "aws_cloudwatch_event_rule" { defaults = { arn = "arn:aws:events:us-west-2:111122223333:rule/mock" } }
   mock_resource "aws_cloudwatch_log_group" { defaults = { arn = "arn:aws:logs:us-west-2:111122223333:log-group:mock" } }
   mock_resource "aws_lambda_invocation" { defaults = { result = "{\"ok\":true,\"waiting\":\"key\"}" } }
@@ -73,10 +75,16 @@ run "before_there_is_an_app" {
 run "every_function" {
   variables {
     functions = {
-      read_settings     = { callers = ["plan-role"] }
-      change_settings   = { callers = ["apply-role"] }
-      open_pull_request = { callers = ["api-role", "access-role"] }
-      tag_release       = { callers = ["release-role"] }
+      read_settings      = { callers = ["plan-role"] }
+      change_settings    = { callers = ["apply-role"] }
+      open_pull_request  = { callers = ["api-role", "access-role"] }
+      tag_release        = { callers = ["release-role"] }
+      manage_runners     = {}
+      read_activity      = {}
+      merge_pull_request = {}
+      move_waiting_jobs  = {}
+      read_security      = {}
+      set_webhook        = {}
     }
   }
   assert {
@@ -173,7 +181,42 @@ run "nobody_merges_what_they_cant_open" {
   expect_failures = [var.functions]
 }
 
-run "partners_never_get_a_token" {
+run "a_partner_may_only_watch" {
+  variables {
+    functions = {
+      read_activity     = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] }
+      move_waiting_jobs = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] }
+      open_pull_request = { callers = ["plan-role"] }
+    }
+  }
+  assert {
+    condition     = toset(jsondecode(aws_iam_role_policy.partner[0].policy).Statement[0].Resource) == toset([for f in ["read_activity", "move_waiting_jobs"] : aws_lambda_alias.live[f].arn])
+    error_message = "A function without partners isn't one they can call."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.partner[0].assume_role_policy).Statement[*].Principal.AWS == ["arn:aws:iam::999999999999:role/upkeep-role"]
+    error_message = "The partner's one role gets in without open_pull_request too."
+  }
+}
+
+run "partners_are_the_same_everywhere" {
+  command = plan
+  variables {
+    functions = {
+      open_pull_request = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] }
+      read_activity     = { partners = [{ role_arn = "arn:aws:iam::888888888888:role/other-role", external_id = "partner-acme-0002" }] }
+    }
+  }
+  expect_failures = [var.functions]
+}
+
+run "partners_merge_nothing_without_opening" {
+  command = plan
+  variables { functions = { merge_pull_request = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] } } }
+  expect_failures = [var.functions]
+}
+
+run "partners_never_get_a_token_that_can_write" {
   command = plan
   variables { functions = { change_settings = { partners = [{ role_arn = "arn:aws:iam::999999999999:role/upkeep-role", external_id = "partner-acme-0001" }] } } }
   expect_failures = [var.functions]
@@ -252,4 +295,111 @@ run "no_setup_page_without_functions" {
     condition     = output.setup_url == null
     error_message = "The page needs a function to check the app with."
   }
+}
+
+run "a_machine_signs_in_with_its_own_certificate" {
+  variables {
+    functions = {
+      read_settings  = { callers = ["plan-role"] }
+      manage_runners = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } }
+    }
+  }
+  assert {
+    condition     = length(aws_rolesanywhere_trust_anchor.machine) == 1 && can(regex("^-----BEGIN CERTIFICATE-----\nMII[^\n]{61}\n(?s:.)*=\n-----END CERTIFICATE-----\n$", aws_rolesanywhere_trust_anchor.machine["desktop"].source[0].source_data[0].x509_certificate_data))
+    error_message = "AWS trusts the certificate, written the way it takes one."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.machine["manage_runners"].assume_role_policy).Statement[0].Condition.ArnEquals["aws:SourceArn"] == ["arn:aws:rolesanywhere:us-west-2:111122223333:trust-anchor/mock"]
+    error_message = "Only the machines on the list get the role, and no other certificate in this account."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.machine["manage_runners"].policy).Statement == [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_alias.live["manage_runners"].arn }]
+    error_message = "The role calls one function and does nothing else."
+  }
+  assert {
+    condition     = length(split(",", output.machines["desktop"])) == 5
+    error_message = "The output is what clients/machine.py takes."
+  }
+}
+
+run "each_function_has_its_own_machines" {
+  variables {
+    functions = {
+      manage_runners = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } }
+      request_access = { machines = { portal = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } }
+    }
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.machine["request_access"].policy).Statement == [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_alias.live["request_access"].arn }] && aws_iam_role.machine["request_access"].name == "aws-mgmt-github-access-page-role"
+    error_message = "A page for access requests can't get a runner's token."
+  }
+  assert {
+    condition     = endswith(output.machines["portal"], aws_lambda_function.this["request_access"].function_name) && endswith(output.machines["desktop"], aws_lambda_function.this["manage_runners"].function_name)
+    error_message = "Each machine is told its own function."
+  }
+}
+
+run "a_machine_has_one_function" {
+  command = plan
+  variables {
+    functions = {
+      manage_runners = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } }
+      request_access = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } }
+    }
+  }
+  expect_failures = [var.functions]
+}
+
+run "no_machines" {
+  assert {
+    condition     = length(aws_iam_role.machine) == 0 && length(aws_rolesanywhere_profile.machine) == 0 && output.machines == {}
+    error_message = "Without machines there is nothing for them."
+  }
+}
+
+run "machines_only_manage_runners" {
+  command = plan
+  variables { functions = { change_settings = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } } } }
+  expect_failures = [var.functions]
+}
+
+run "a_machine_without_a_certificate" {
+  command = plan
+  variables { functions = { manage_runners = { machines = { desktop = "-----BEGIN PRIVATE KEY-----" } } } }
+  expect_failures = [var.functions]
+}
+
+run "a_siem_in_another_account" {
+  variables {
+    functions = {
+      read_settings = { callers = ["plan-role"] }
+      read_security = { accounts = ["arn:aws:iam::444455556666:role/siem-collect-role"] }
+      set_webhook   = { accounts = ["arn:aws:iam::444455556666:role/siem-collect-role"] }
+    }
+  }
+  assert {
+    condition = jsondecode(aws_iam_role.siem[0].assume_role_policy).Statement == [{
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::444455556666:root" }
+      Action    = "sts:AssumeRole"
+      Condition = { ArnEquals = { "aws:PrincipalArn" = "arn:aws:iam::444455556666:role/siem-collect-role" } }
+    }]
+    error_message = "Only the SIEM's one role gets in."
+  }
+  assert {
+    condition     = toset(jsondecode(aws_iam_role_policy.siem[0].policy).Statement[0].Resource) == toset([for f in ["read_security", "set_webhook"] : aws_lambda_alias.live[f].arn])
+    error_message = "It calls the SIEM's functions, and nothing else."
+  }
+}
+
+run "other_accounts_only_for_the_siem" {
+  command = plan
+  variables { functions = { change_settings = { accounts = ["arn:aws:iam::444455556666:role/siem-collect-role"] } } }
+  expect_failures = [var.functions]
+}
+
+run "not_a_whole_account" {
+  command = plan
+  variables { functions = { read_security = { accounts = ["arn:aws:iam::444455556666:root"] } } }
+  expect_failures = [var.functions]
 }

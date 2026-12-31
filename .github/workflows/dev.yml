@@ -53,6 +53,8 @@ jobs:
           set -euo pipefail
           terraform -chdir=dev init -no-color -backend-config="bucket=aws-dev-github-access-tfstate-$AWS_ACCOUNT_ID-s3" \
             -backend-config=key=dev/terraform.tfstate -backend-config="region=$AWS_REGION" -backend-config=use_lockfile=true -backend-config=encrypt=true
+          TF_VAR_test_machine=$(dev/test-machine.sh)
+          export TF_VAR_test_machine
           terraform -chdir=dev apply -no-color -auto-approve -lock-timeout=5m
 
   test:

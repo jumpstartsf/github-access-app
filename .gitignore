@@ -7,3 +7,4 @@ module/build/
 *.pem
 *.key
 .env
+__pycache__/

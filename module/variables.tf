@@ -32,9 +32,17 @@ variable "functions" {
                <name>-<function>-job-role, and need GitHub's OIDC provider in this account.
       partners One role each in another company's account, such as a service that keeps your
                repos up to date, with the external ID it uses for you. They share a role
-               made for them, <name>-partner-role. Only open_pull_request takes them,
-               because it gives no token and can't merge. Give merge_pull_request the
-               same partners to also let them merge what they opened there.
+               made for them, <name>-partner-role. Only four functions take them, and each
+               you leave out is one they can't call: read_activity gives them a token that
+               can only read, open_pull_request and move_waiting_jobs give none, and neither
+               does merge_pull_request, which also needs open_pull_request.
+      accounts IAM roles in your other AWS accounts, by ARN, such as a SIEM's in the log account.
+               They share a role made for them, <name>-siem-role, and take it on to call. Only
+               read_security and set_webhook take them.
+      machines Machines outside AWS, by name, each with the certificate it printed when
+               clients/machine.py made its key. They sign in with it (IAM Roles Anywhere) and
+               share a role made for that function: <name>-machine-role for manage_runners, and
+               <name>-page-role for request_access. Only those two take them. A name is for one machine.
   EOT
   type = map(object({
     callers = optional(list(string), [])
@@ -43,12 +51,14 @@ variable "functions" {
       role_arn    = string
       external_id = string
     })), [])
+    accounts = optional(list(string), [])
+    machines = optional(map(string), {})
   }))
   default = {}
 
   validation {
-    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "open_pull_request", "merge_pull_request", "tag_release"], f)])
-    error_message = "functions takes read_settings, change_settings, open_pull_request, merge_pull_request and tag_release."
+    condition     = alltrue([for f in keys(var.functions) : contains(["read_settings", "change_settings", "manage_runners", "read_activity", "read_security", "open_pull_request", "merge_pull_request", "move_waiting_jobs", "request_access", "tag_release", "set_webhook"], f)])
+    error_message = "functions takes read_settings, change_settings, manage_runners, read_activity, open_pull_request, read_security, merge_pull_request, move_waiting_jobs, request_access, tag_release and set_webhook."
   }
 
   validation {
@@ -58,14 +68,19 @@ variable "functions" {
   }
 
   validation {
-    condition     = alltrue([for f, v in var.functions : contains(["open_pull_request", "merge_pull_request"], f) || length(v.partners) == 0])
-    error_message = "Only open_pull_request and merge_pull_request take partners. The other functions give a token, or release."
+    condition     = alltrue([for f, v in var.functions : contains(["read_activity", "open_pull_request", "merge_pull_request", "move_waiting_jobs"], f) || length(v.partners) == 0])
+    error_message = "Only read_activity, open_pull_request, merge_pull_request and move_waiting_jobs take partners. The other functions give a token that can do more, or release."
   }
 
   validation {
     # They share one role.
-    condition     = try(length(var.functions["merge_pull_request"].partners), 0) == 0 || try(jsonencode(var.functions["merge_pull_request"].partners) == jsonencode(var.functions["open_pull_request"].partners), false)
-    error_message = "merge_pull_request's partners must be the same as open_pull_request's, or none."
+    condition     = length(distinct([for v in values(var.functions) : jsonencode(v.partners) if length(v.partners) > 0])) <= 1
+    error_message = "Functions that take partners must all have the same ones, or none."
+  }
+
+  validation {
+    condition     = try(length(var.functions["merge_pull_request"].partners), 0) == 0 || try(length(var.functions["open_pull_request"].partners), 0) > 0
+    error_message = "merge_pull_request merges only what open_pull_request opened, so its partners need that function too."
   }
 
   validation {
@@ -74,6 +89,37 @@ variable "functions" {
       can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", p.role_arn)) && can(regex("^[A-Za-z0-9+=,.@:/-]{16,1000}$", p.external_id))
     ]]))
     error_message = "Each partner needs role_arn, the ARN of one IAM role, and an external_id of 16 or more letters, digits and +=,.@:/-."
+  }
+
+  validation {
+    condition     = alltrue([for f, v in var.functions : contains(["read_security", "set_webhook"], f) || length(v.accounts) == 0])
+    error_message = "Only read_security and set_webhook take accounts."
+  }
+
+  validation {
+    # They share one role.
+    condition     = length(distinct([for v in values(var.functions) : jsonencode(v.accounts) if length(v.accounts) > 0])) <= 1
+    error_message = "read_security and set_webhook must have the same accounts, or none."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for f in values(var.functions) : [for a in f.accounts : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", a))]]))
+    error_message = "Each of a function's accounts must be the ARN of one IAM role."
+  }
+
+  validation {
+    condition     = alltrue([for f, v in var.functions : contains(["manage_runners", "request_access"], f) || length(v.machines) == 0])
+    error_message = "Only manage_runners and request_access take machines."
+  }
+
+  validation {
+    condition     = length(distinct(flatten([for v in values(var.functions) : keys(v.machines)]))) == length(flatten([for v in values(var.functions) : keys(v.machines)]))
+    error_message = "Each machine calls one function, so its name is in one place only."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for f in values(var.functions) : [for name, c in f.machines : can(regex("^[a-z][a-z0-9-]{0,19}$", name)) && length(c) >= 200 && length(c) <= 4000 && can(regex("^MII[A-Za-z0-9+/]+={0,2}$", c))]]))
+    error_message = "Each machine needs a name of up to 20 lowercase letters, digits and dashes, and the one line that clients/machine.py printed for it."
   }
 }
 

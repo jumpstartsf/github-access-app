@@ -7,7 +7,7 @@
 //   {"check": true}                proves the whole path works, and gives nothing
 //   {"check": true, "deploy": true}  the same, before a new version takes over
 import { FUNCTIONS } from "./functions.mjs";
-import { installationToken, request, revoke } from "./github.mjs";
+import { installationToken, request, revoke, signIn } from "./github.mjs";
 import { refuse, RefusedError } from "./input.mjs";
 import { appId, NotReadyError, signer } from "./key.mjs";
 
@@ -24,22 +24,26 @@ export function configuration(env) {
 export async function run(event, env, { kms, readParameter, wait = pause, log = console.log, ...options } = {}) {
   const c = configuration(env);
   const note = (what) => log(JSON.stringify({ function: c.name, org: c.org, ...what }));
-  const token = async (permissions = c.spec.permissions, repositories = c.repositories) => {
+  const app = async () => {
     // The setup page saves the ID there. The next apply puts it in APP_ID.
     const id = c.appId || await appId(c.appParameter, readParameter);
     if (!id) throw new NotReadyError("app", "This has no GitHub app yet: open the setup page, or set github.app_id.");
-    return installationToken({
-      org: c.org, appId: id, sign: await signer(c.keys, kms), permissions, repositories, wait, ...options,
-    });
+    return { org: c.org, appId: id, sign: await signer(c.keys, kms), wait, ...options };
   };
+  const token = async (permissions = c.spec.permissions, repositories = c.repositories) => installationToken({ ...await app(), permissions, repositories });
 
   if (event?.check === true) {
     // Terraform ran this copy's last check when it removes the function.
     if (event.tf?.action === "delete") return { ok: true };
     for (let i = 1; ; i++) {
       try {
+        if (c.spec.as === "app") {
+          await request((await signIn(await app())).jwt, "GET", "/app/hook/config", undefined, { wait, ...options });
+          note({ check: "ok" });
+          return { ok: true };
+        }
         const made = await token();
-        await request(made.token, "GET", "/installation/repositories?per_page=1", undefined, { wait, ...options });
+        await request(made.token, "GET", c.spec.check?.(c.org) ?? "/installation/repositories?per_page=1", undefined, { wait, ...options });
         await revoke(made.token, { wait, ...options });
         note({ check: "ok" });
         return { ok: true };
@@ -57,6 +61,7 @@ export async function run(event, env, { kms, readParameter, wait = pause, log = 
     }
   }
 
+  if (c.spec.as === "app") return workAsApp(c, app, note, event, { wait, ...options });
   if (c.spec.gives === "work") return work(c, token, note, event, { wait, ...options });
 
   const unknown = Object.keys(event ?? {});
@@ -78,13 +83,26 @@ async function work(c, token, note, event, options) {
     // What to take in place of an answer GitHub gives for a normal reason.
     const or = (status, value) => (e) => { if (e.status === status) return value; throw e; };
     const result = await c.spec.work({ api, or, org: c.org, repository, bot: made.bot }, input);
-    note({ did: result, repository });
+    note({ did: c.spec.logged?.(result) ?? result, repository });
     return result;
   } catch (e) {
     note({ [e instanceof RefusedError ? "refused" : "failed"]: e.message, repository: input?.repository });
     throw e;
   } finally {
     if (made) await revoke(made.token, options);
+  }
+}
+
+/** Runs one request of a function that changes the app itself, not a repo. */
+async function workAsApp(c, app, note, event, options) {
+  try {
+    const input = c.spec.read(event), { jwt } = await signIn(await app());
+    const result = await c.spec.work({ api: (method, path, body) => request(jwt, method, path, body, options) }, input);
+    note({ did: result });
+    return result;
+  } catch (e) {
+    note({ [e instanceof RefusedError ? "refused" : "failed"]: e.message });
+    throw e;
   }
 }
 
