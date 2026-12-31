@@ -84,7 +84,7 @@ workflow can't touch one. The list is in [`functions.mjs`](../module/src/functio
 
 | Function | Changes | Reads | Reaches | Gives a token |
 | --- | --- | --- | --- | --- |
-| `read_settings` | Nothing | Organization administration, members, custom roles, repo administration, environments, variables, actions | Every repo of the app | Yes |
+| `read_settings` | Nothing | Organization administration, members, custom roles, repo administration, contents, environments, variables, actions | Every repo of the app | Yes |
 | `change_settings` | Organization administration, members, custom roles, repo administration, contents, environments, variables | Actions | Every repo of the app | Yes |
 | `add_runner` | The organization's self-hosted runners | | One machine's runners | Only one that lists runners |
 | `manage_runners` | The organization's self-hosted runners | | The organization | Yes |
@@ -152,7 +152,7 @@ the next table.
 | Admins of the AWS account | Change the functions or the key's policy, and so act as the app |
 | Owners of the GitHub organization | Make another key for the app, outside KMS |
 | Callers of `change_settings` | Everything an organization admin can, such as adding an owner. Let in only jobs of a protected `main` |
-| Callers of `read_settings` | Read the settings of every repo the app is on, and its workflow runs with their logs, for the token's hour. No code |
+| Callers of `read_settings` | Read the settings, code and workflow runs of every repo the app is on, for the token's hour. GitHub shows how a repo merges only to a token that can read its code, and a plan needs that |
 | A partner with `read_activity` | Read the code and workflow runs of every repo the app is on, for the token's hour |
 | A partner with `open_pull_request` | Propose a change to [a few kinds of file](../README.md#what-the-ones-without-a-token-refuse). Your CI runs it before you review it, and a new library or Dockerfile is code too, so give pull request jobs no secrets they don't need |
 | A partner with `merge_pull_request` | Move your repos to a newer release of Jumpstart's code once the checks pass. Leave it out where a person should decide |

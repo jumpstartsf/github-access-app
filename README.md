@@ -20,7 +20,7 @@ functions sit in front of it, one per job:
 
 | Function | What a caller gets | Meant for |
 | --- | --- | --- |
-| `read_settings` | A token that reads the organization's settings and its repos' settings, without code | Terraform plans, drift checks |
+| `read_settings` | A token that reads the organization's settings and repos | Terraform plans, drift checks |
 | `change_settings` | A token that changes them. The only one with admin | Terraform applies on `main` |
 | `add_runner` | No token that changes anything. It adds a runner for one job, with the labels you gave that machine, and removes it | The machines that run your jobs |
 | `manage_runners` | A token that adds and removes any of the organization's self-hosted runners | Programs from before `add_runner`, such as Jumpstart's before v1.57 |
@@ -302,7 +302,9 @@ job runs in. `releases = { deploy = ["api"] }` lets the jobs of `deploy` release
   their account, can act as the app. Put it in an account few people can change, such as the
   management account, and set `deployers` to hear of it when someone does.
 - **A plan can read what `read_settings` can.** Code in a pull request runs in the plan job, so
-  it could take that token for its hour. It reads settings and workflow runs, and no code.
+  it could take that token for its hour. So whoever can push a branch to your
+  infrastructure repo can read the code of every repo the app is on. A plan needs that: GitHub shows how a repo
+  merges only to a token that can read its code.
 - **Cost:** [$1 a month](https://aws.amazon.com/kms/pricing/) for the key, plus KMS's small charge per
   signature. The functions fit in [Lambda's free tier](https://aws.amazon.com/lambda/pricing/).
 

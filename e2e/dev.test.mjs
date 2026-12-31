@@ -30,10 +30,9 @@ const COMPARED = ["name", "description", "homepage", "visibility", "archived", "
   "has_discussions", "allow_merge_commit", "allow_squash_merge", "allow_rebase_merge", "allow_auto_merge", "allow_update_branch", "delete_branch_on_merge",
   "squash_merge_commit_title", "squash_merge_commit_message", "merge_commit_title", "merge_commit_message", "web_commit_signoff_required"];
 
-test("read-settings sees a repo's settings as change-settings does, and no code", async () => {
+test("read-settings sees a repo's settings as change-settings does, so a plan shows only real changes", async () => {
   const [seen, all] = (await Promise.all([read, change].map((token) => github(token, "GET", `/repos/${ORG}/${REPO}`)))).map((r) => Object.fromEntries(COMPARED.map((k) => [k, r.body[k]])));
   assert.deepEqual(seen, all);
-  for (const path of ["contents/", "git/ref/heads/main", "commits"]) assert.ok(REFUSED.includes((await github(read, "GET", `/repos/${ORG}/${REPO}/${path}`)).status), `it can read ${path}`);
 });
 
 test("read-settings can't change anything", async () => {
