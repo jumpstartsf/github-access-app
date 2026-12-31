@@ -456,3 +456,39 @@ run "not_a_whole_account" {
   variables { functions = { read_security = { accounts = ["arn:aws:iam::444455556666:root"] } } }
   expect_failures = [var.functions]
 }
+
+run "nobody_watches_without_deployers" {
+  assert {
+    condition     = length(aws_cloudwatch_event_rule.changes) + length(aws_cloudwatch_event_rule.forward) + length(aws_cloudwatch_metric_alarm.changes) == 0
+    error_message = "Without deployers it can't tell a change by hand from an apply."
+  }
+}
+
+run "an_alarm_for_changes_by_hand" {
+  variables { deployers = ["terraform-apply-role"] }
+  assert {
+    condition = alltrue([for r in aws_cloudwatch_event_rule.changes : jsondecode(r.event_pattern).detail["$or"] == [
+      { userIdentity = { sessionContext = { sessionIssuer = { userName = [{ anything-but = ["terraform-apply-role"] }] } } } },
+      { userIdentity = { sessionContext = { sessionIssuer = { userName = [{ exists = false }] } } } },
+    ] && jsondecode(r.event_pattern).detail.eventCategory == ["Management"]])
+    error_message = "Every change by anyone but the deployers counts, also one without a role, and a call of a function never does."
+  }
+  assert {
+    condition     = jsondecode(aws_cloudwatch_event_rule.changes["machines"].event_pattern).detail.eventName == [{ anything-but = ["CreateSession"] }]
+    error_message = "A machine that signs in changes nothing."
+  }
+  assert {
+    condition     = aws_cloudwatch_event_rule.forward["roles"].region == "us-east-1" && aws_cloudwatch_event_target.forward["roles"].arn == "arn:aws:events:us-west-2:111122223333:event-bus/default"
+    error_message = "Changes to roles are only told in us-east-1, so they are passed on."
+  }
+  assert {
+    condition     = length(aws_cloudwatch_event_target.changes) == length(aws_cloudwatch_event_rule.changes) && aws_cloudwatch_metric_alarm.changes[0].threshold == 1
+    error_message = "One change is enough."
+  }
+}
+
+run "deployers_are_names" {
+  command = plan
+  variables { deployers = ["arn:aws:iam::111122223333:role/terraform-apply-role"] }
+  expect_failures = [var.deployers]
+}
