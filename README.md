@@ -41,6 +41,9 @@ functions sit in front of it, one per job:
 - **Everything is on record.** The function's log has each token's time and permissions, and each
   pull request and tag. Never a token, or what is in a file.
 
+[How it works, and why it is safe](docs/how-it-works.md) has the architecture, the permissions and networking of
+each function, and what you trust each caller with.
+
 ## Use it
 
 ```hcl
@@ -221,8 +224,8 @@ no GitHub key. All it can do is call the one function that lists it.
    python3 machine.py token keys "<the line>"
    ```
 
-A certificate lasts ten years. Take a machine off the list and its access is gone, though a token it already
-has works until it runs out, within the hour. If one is lost or stolen, do that and
+A certificate lasts ten years. Take a machine off the list and it can't sign in again. What it already has
+runs out within 75 minutes: 15 for its sign-in, and an hour for a token. If one is lost or stolen, do that and
 [remove its runners](https://docs.github.com/actions/how-tos/manage-runners/self-hosted-runners/remove-runners).
 
 ## What the ones without a token refuse
