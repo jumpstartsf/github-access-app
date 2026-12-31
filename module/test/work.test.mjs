@@ -365,17 +365,18 @@ test("a job releases only the repo it runs in", async () => {
   };
   const github = w.options.fetch;
   w.options.fetch = async (url, init) => (url === "https://token.actions.githubusercontent.com/.well-known/jwks" ? { ok: true, json: async () => ({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k1" }] }) } : github(url, init));
-  const env = { JOB_REPOSITORIES: "infra,web" };
+  const env = { JOB_REPOSITORIES: '{"infra":["infra"],"web":["web"],"deploy":["deploy","infra"]}' };
   const ask = (proof, more) => call("tag_release", { repository: "infra", tag: "v1.0.0", commit: main, proof, ...more }, env);
   for (const [proof, why] of [
     [job({ repository: "acme/web" }), /A job of acme\/web can't ask for infra/], [job({ repository: "evil/infra" }), /can't ask for infra/], [job({ aud: "sts.amazonaws.com" }), /must be a token for/], [job({ exp: now - 300 }), /hasn't run out/],
     [job({ iss: "https://evil.example" }), /must be a token/], [job({}, { key: stranger }), /didn't sign/], [job({}, { head: { alg: "none" } }), /didn't sign/], [job({}, { head: { kid: "k2" } }), /didn't sign/], ["a.b.c", /isn't a token/], ["x", /must be the job's own token/],
   ]) await assert.rejects(ask(proof), why);
-  await assert.rejects(ask(job({ repository: "acme/other" }), { repository: "other" }), /No job of other may ask/);
+  await assert.rejects(ask(job({ repository: "acme/other" }), { repository: "other" }), /No job may ask for this in other/);
   nothing();
   assert.equal(w.requests.length, 0, "it refuses before it signs in");
   assert.equal((await ask(job())).tagged, true);
-  assert.match(w.logs.at(-1), /"asked":\{"run":"7","by":"dan"\}/);
+  assert.equal((await ask(job({ repository: "acme/deploy" }))).commit, main, "Terraform lets it");
+  assert.match(w.logs.at(-1), /"asked":\{"repository":"acme\/deploy","run":"7","by":"dan"\}/);
   assert.doesNotMatch(w.logs.join(), /eyJ/);
   spent();
 });
@@ -383,6 +384,38 @@ test("a job releases only the repo it runs in", async () => {
 test("a release takes only what it knows", async () => {
   for (const more of [{ tag: "v1" }, { tag: "v01.0.0" }, { tag: "1.0.0" }, { commit: "main" }, { hotfix: "1" }, { force: true }]) await assert.rejects(tag(more), { name: "RefusedError" }, JSON.stringify(more));
   assert.equal(w.requests.length, 0);
+});
+
+// ---- add_runner
+
+test("a machine adds runners for its own labels, and gets no token that adds any", async () => {
+  const runners = [
+    { id: 1, name: "jumpstart-pc.laptop-00000001" }, { id: 2, name: "jumpstart-pc.desktop-00000002", busy: true }, { id: 3, name: "jumpstart-pc.desktop-00000003" },
+    { id: 4, name: "jumpstart-mac-00000004" }, { id: 5, name: "someone's own" }, { id: 6, name: "jumpstart-gpu.desktop-00000006" },
+  ];
+  w = world({ permissions: { organization_self_hosted_runners: "write" }, runners });
+  const ask = (event, alias = "machine-desktop") => run(event, { FUNCTION: "add_runner", ORG: "acme", APP_ID: "123", KEYS: "new", MACHINES: '{"desktop":["jumpstart-pc"],"laptop":["jumpstart-pc"]}' }, { ...w.options, alias });
+  const one = { name: "jumpstart-pc.desktop-0123abcd", label: "jumpstart-pc" };
+
+  for (const alias of ["live", "candidate", "machine-other", "machine-constructor", null]) await assert.rejects(ask(one, alias), /Only a machine on the list/, alias);
+  assert.equal(w.requests.length, 0);
+  for (const [event, why] of [
+    [{ ...one, label: "ubuntu-latest" }, /may not run jobs for ubuntu-latest/], [{ ...one, name: "jumpstart-pc.laptop-0123abcd" }, /desktop's runners for/], [{ ...one, name: "jumpstart-gpu.desktop-0123abcd" }, /desktop's runners for/],
+    [{ ...one, name: "x" }, /name must be/], [{ ...one, labels: ["ubuntu-latest"] }, /doesn't take labels/], [{ ...one, runner_group_id: 2 }, /doesn't take/], [{ name: one.name }, /label must be/], [{ remove: "3" }, /must be a number/], [{ remove: 3, ...one }, /doesn't take/],
+    [{ remove: 1 }, /isn't one of desktop's/], [{ remove: 5 }, /isn't one of desktop's/], [{ remove: 6 }, /isn't one of desktop's/],
+  ]) await assert.rejects(ask(event), why, JSON.stringify(event));
+  assert.equal(runners.length, 6);
+
+  const made = await ask(one);
+  assert.deepEqual(made, { name: one.name, id: 56, config: "SETUP" });
+  assert.deepEqual(runners[6].labels, ["jumpstart-pc"]);
+  assert.deepEqual([await ask({ remove: 2 }), await ask({ remove: 3 }), await ask({ remove: 99 })].map((x) => x.removed), [false, true, true]);
+  assert.equal(w.tokens.size, 0, "each token ends with its request");
+  const given = await ask({});
+  assert.deepEqual([given.permissions, given.bot], [{ metadata: "read", organization_self_hosted_runners: "read" }, undefined]);
+  assert.equal(w.tokens.size, 1, "the machine keeps the one that lists runners");
+  assert.doesNotMatch(w.logs.join(), /SETUP|ghs_/);
+  assert.match(w.logs.at(-1), /"machine":"desktop"/);
 });
 
 // ---- move_waiting_jobs

@@ -107,7 +107,7 @@ run "jobs_share_a_role_for_one_function" {
   variables {
     functions = {
       read_settings = { callers = ["plan-role"] }
-      tag_release   = { jobs = ["repo:acme/web:environment:release", "repo:acme@1/api@2:environment:release"] }
+      tag_release   = { jobs = ["repo:acme/web:environment:release", "repo:acme@1/api@2:environment:release"], releases = { api = ["docs"] } }
     }
   }
   assert {
@@ -126,8 +126,8 @@ run "jobs_share_a_role_for_one_function" {
     error_message = "The role calls its function and does nothing else."
   }
   assert {
-    condition     = aws_lambda_function.this["tag_release"].environment[0].variables["JOB_REPOSITORIES"] == "web,api"
-    error_message = "Only repos with a release job can be released."
+    condition     = aws_lambda_function.this["tag_release"].environment[0].variables["JOB_REPOSITORIES"] == jsonencode({ web = ["web"], api = ["api", "docs"] })
+    error_message = "A job releases its own repo, and the others it is given."
   }
 }
 
@@ -303,6 +303,51 @@ run "no_setup_page_without_functions" {
     condition     = output.setup_url == null
     error_message = "The page needs a function to check the app with."
   }
+}
+
+run "a_machine_adds_only_its_own_runners" {
+  variables {
+    functions = {
+      add_runner = {
+        machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=", laptop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" }
+        labels   = { desktop = ["jumpstart-pc"], laptop = ["jumpstart-pc", "jumpstart-gpu"] }
+      }
+    }
+  }
+  assert {
+    condition     = length(aws_iam_role.machine) == 0 && { for m, r in aws_iam_role.runner : m => r.name } == { desktop = "aws-mgmt-github-access-desktop-role", laptop = "aws-mgmt-github-access-laptop-role" }
+    error_message = "Each machine has a role of its own."
+  }
+  assert {
+    condition     = alltrue([for m, p in aws_iam_role_policy.runner : jsondecode(p.policy).Statement == [{ Effect = "Allow", Action = "lambda:InvokeFunction", Resource = aws_lambda_alias.machine[m].arn }]]) && aws_lambda_alias.machine["laptop"].name == "machine-laptop"
+    error_message = "A machine calls only the alias with its name."
+  }
+  assert {
+    condition     = jsondecode(aws_lambda_function.this["add_runner"].environment[0].variables["MACHINES"]) == { desktop = ["jumpstart-pc"], laptop = ["jumpstart-pc", "jumpstart-gpu"] }
+    error_message = "The function knows each machine's labels."
+  }
+  assert {
+    condition     = endswith(output.machines["desktop"], ",aws-mgmt-github-access-add-runner-fn:machine-desktop")
+    error_message = "The output is what clients/machine.py takes."
+  }
+}
+
+run "a_machine_without_labels" {
+  command = plan
+  variables { functions = { add_runner = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" } } } }
+  expect_failures = [var.functions]
+}
+
+run "a_machine_with_githubs_own_label" {
+  command = plan
+  variables { functions = { add_runner = { machines = { desktop = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" }, labels = { desktop = ["ubuntu-latest"] } } } }
+  expect_failures = [var.functions]
+}
+
+run "a_machine_named_like_a_function" {
+  command = plan
+  variables { functions = { add_runner = { machines = { add-runner = "MIIBfjCCASWgAwIBAgIUEdgtD3jqZibRPAjPLQ6y2uISaz4wCgYIKoZIzj0EAwIwHDEaMBgGA1UEAwwRZGVza3RvcCBhdXRob3JpdHkwHhcNMjYxMjMwMTExMDQ4WhcNMzYxMjI3MTExMDQ4WjAcMRowGAYDVQQDDBFkZXNrdG9wIGF1dGhvcml0eTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABE6MxmJt7e1UBGrjjRQlk2e9tkS1ab6cHGLFTsbxjdGwA9xUaMeb9hEAifikuEqyyMlRtGd+ovK37dFWhkH88xyjRTBDMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMB0GA1UdDgQWBBTdVvfXvnxpymneeGOlJ+dVFTJW7DAKBggqhkjOPQQDAgNHADBEAiAcChQ6ozjdLYOJUKGpRcveUsfy3skb7NgoMZ0kpf/RXAIgGlmPcHh1FYxL501yHPrIIWHi0Y1ABszlp4VhQyNS+lE=" }, labels = { add-runner = ["jumpstart-pc"] } } } }
+  expect_failures = [var.functions]
 }
 
 run "a_machine_signs_in_with_its_own_certificate" {

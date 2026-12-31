@@ -36,8 +36,11 @@ export async function invoke(role, name, payload = {}, qualifier = "live") {
   }
 }
 
-/** A runner token, asked for as a machine outside AWS does: with its certificate and clients/machine.py. */
-export async function machineToken() {
+/**
+ * Asks as a machine outside AWS does: with its certificate and clients/machine.py. Without
+ * requests, it is an older machine that gets a token. With them, it is one that adds its own runners.
+ */
+export async function machine(requests) {
   const folder = await mkdtemp(join(tmpdir(), "machine-")), at = "/github-access/aws-dev-github-access/test-machine";
   const read = async (name) => {
     const r = await aws("machine", "ssm", "get-parameter", "--region", region, "--name", name, "--with-decryption", "--query", "Parameter.Value", "--output", "text");
@@ -50,9 +53,21 @@ export async function machineToken() {
     await Promise.all([writeFile(join(folder, "machine.key"), key, { mode: 0o600 }), writeFile(join(folder, "machine.crt"), certificate)]);
     const env = { PATH: process.env.PATH, HOME: folder }; // nothing of this job's own sign-in
     await execute("python3", ["clients/machine.py", "helper"], { env });
-    const token = (await execute("python3", ["clients/machine.py", "token", folder, settings], { env })).stdout.trim();
-    console.log(`::add-mask::${token}`);
-    return token;
+    const [older, own] = settings.split("\n");
+    if (!requests) {
+      const token = (await execute("python3", ["clients/machine.py", "token", folder, older], { env })).stdout.trim();
+      console.log(`::add-mask::${token}`);
+      return token;
+    }
+    const program = `import json, sys; sys.path.insert(0, "clients"); import machine
+m = machine.Machine(sys.argv[1], sys.argv[2])
+def ask(r):
+    try: return m.call(r)
+    except OSError as e: return {"refused": str(e)}
+print(json.dumps([ask(r) for r in json.loads(sys.argv[3])]))`;
+    const answers = JSON.parse((await execute("python3", ["-c", program, folder, own, JSON.stringify(requests)], { env })).stdout);
+    for (const secret of answers.flatMap((a) => [a.token, a.config]).filter(Boolean)) console.log(`::add-mask::${secret}`);
+    return answers;
   } finally {
     await rm(folder, { recursive: true });
   }

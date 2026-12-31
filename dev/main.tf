@@ -48,6 +48,7 @@ module "access" {
   github = { org = "jumpstartsf", app_id = local.app_id }
   functions = {
     manage_runners     = { machines = merge({ test = var.test_machine }, var.spare_machine == "" ? {} : { spare = var.spare_machine }) }
+    add_runner         = { machines = { tester = var.test_machine }, labels = { tester = ["access-app-test"] } }
     read_settings      = { callers = ["aws-dev-github-access-test-plan-role"] }
     change_settings    = { callers = ["aws-dev-github-access-test-apply-role"] }
     open_pull_request  = { callers = ["aws-dev-github-access-test-changes-role"] }
@@ -70,7 +71,7 @@ resource "aws_ssm_parameter" "test_machine_settings" {
   name        = "/github-access/aws-dev-github-access/test-machine-settings"
   description = "What the tests' machine passes to clients/machine.py."
   type        = "String"
-  value       = module.access.machines["test"]
+  value       = join("\n", [module.access.machines["test"], module.access.machines["tester"]])
 }
 
 output "functions" {

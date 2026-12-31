@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { after, before, test } from "node:test";
-import { aws, github, invoke, machineToken, OFF_LIMITS, ORG, REPO, TEAM } from "./lib.mjs";
+import { aws, github, invoke, machine, OFF_LIMITS, ORG, REPO, TEAM } from "./lib.mjs";
 
 const REFUSED = [403, 404];
 let read, change;
@@ -85,7 +85,7 @@ test("a caller can't sign with the key itself", async () => {
 });
 
 test("a machine outside AWS gets a token that has runners, and nothing else", async () => {
-  const token = await machineToken();
+  const token = await machine();
   try {
     assert.equal((await github(token, "GET", `/orgs/${ORG}/actions/runners?per_page=1`)).status, 200);
     assert.equal((await github(token, "GET", `/orgs/${ORG}/actions/runner-groups?per_page=1`)).status, 200);
@@ -95,7 +95,28 @@ test("a machine outside AWS gets a token that has runners, and nothing else", as
   } finally {
     await github(token, "DELETE", "/installation/token");
   }
-  for (const role of ["plan", "apply", "changes", "release", "machine", "monitor", "siem", "portal"]) assert.ok((await invoke(role, "manage-runners")).denied, `${role} can ask for one too`);
+  for (const role of ["plan", "apply", "changes", "release", "machine", "monitor", "siem", "portal"]) for (const name of ["manage-runners", "add-runner"]) assert.ok((await invoke(role, name)).denied, `${role} can call ${name} too`);
+});
+
+test("a machine adds a runner for its own label, and nothing else", async () => {
+  const label = "access-app-test", name = () => `${label}.tester-${randomBytes(4).toString("hex")}`;
+  const [list, made, other, theirs] = await machine([{}, { name: name(), label }, { name: name(), label: "ubuntu-latest" }, { name: `${label}.desktop-00000000`, label }]);
+  assert.ok(made.config && made.id, made.refused);
+  assert.match(other.refused, /may not run jobs for ubuntu-latest/);
+  assert.match(theirs.refused, /tester's runners/);
+  try {
+    // Its token lists runners, and can't add or remove one.
+    const { runners } = (await github(list.token, "GET", `/orgs/${ORG}/actions/runners?per_page=100`)).body;
+    assert.deepEqual(runners.find((r) => r.id === made.id)?.labels.map((l) => l.name), [label]);
+    for (const [method, path, body] of [["POST", "generate-jitconfig", { name: name(), runner_group_id: 1, labels: [label] }], ["POST", "registration-token"], ["DELETE", made.id]]) {
+      assert.ok(REFUSED.includes((await github(list.token, method, `/orgs/${ORG}/actions/runners/${path}`, body)).status), `${method} ${path} went through`);
+    }
+    const notIts = runners.find((r) => !r.name.includes(".tester-"));
+    if (notIts) assert.match((await machine([{ remove: notIts.id }]))[0].refused, /isn't one of tester's/);
+  } finally {
+    await github(list.token, "DELETE", "/installation/token");
+    assert.equal((await machine([{ remove: made.id }]))[0].removed, true);
+  }
 });
 
 test("a caller can't ask for more", async () => {
@@ -170,7 +191,7 @@ test("merge-pull-request merges its own one only after its checks", async () => 
     let r = await merge(number, commit);
     for (const end = Date.now() + 180_000; r.body?.waiting && Date.now() < end; r = await merge(number, commit)) await new Promise((done) => setTimeout(done, 5_000));
     assert.equal(r.body?.merged, true, r.error ?? r.body?.waiting);
-    const { merged_at } = (await github(read, "GET", `${repo}/pulls/${number}`)).body;
+    const merged_at = (await github(read, "GET", `${repo}/commits/main`)).body.commit.committer.date;
     const { workflow_runs: runs } = (await github(read, "GET", `${repo}/actions/runs?head_sha=${commit}`)).body;
     assert.ok(runs.length && runs.every((run) => run.conclusion === "success" && run.updated_at <= merged_at), "it merged before its checks had passed");
     assert.equal(await now(), text);
@@ -253,7 +274,7 @@ test("move-waiting-jobs gets a run that waits for a machine done on GitHub's run
   let number;
   try {
     const made = await invoke("changes", "open-pull-request", {
-      repository: REPO, branch, commit: await main(), title: "Test: a run that waits for a machine", body: "github-access-app's tests opened this, and close it.", files: [{ path: "e2e-waiting.txt", content: `${new Date().toISOString()}\n` }],
+      repository: REPO, branch, commit: await main(), title: "Test: a run that waits for a machine", body: "github-access-app's tests opened this, and close it.", files: [{ path: "e2e/uv.lock", content: `${new Date().toISOString()}\n` }],
     });
     assert.ok(made.body?.opened, made.error);
     number = made.body.number;

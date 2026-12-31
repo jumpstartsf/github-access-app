@@ -6,6 +6,7 @@ import * as fallback from "./fallback.mjs";
 import * as merge from "./merge.mjs";
 import * as pullRequest from "./pull-request.mjs";
 import * as release from "./release.mjs";
+import * as runner from "./runner.mjs";
 import * as webhook from "./webhook.mjs";
 
 const settings = (level) => ({
@@ -25,7 +26,10 @@ export const FUNCTIONS = {
   read_settings: { gives: "token", permissions: settings("read") },
   // Terraform applies. The only one with admin.
   change_settings: { gives: "token", permissions: settings("write") },
-  // Machines that run the organization's jobs. It adds and removes runners, and nothing else.
+  // Machines that run the organization's jobs. Each adds runners for its own labels only, and
+  // gets a token that can list runners and nothing else.
+  add_runner: { gives: "work", as: "machine", permissions: runner.permissions(), read: runner.read, needs: runner.permissions, work: runner.work, logged: runner.logged, check: (org) => `/orgs/${org}/actions/runners?per_page=1` },
+  // The same for programs from before add_runner. Its token adds and removes any runner.
   manage_runners: { gives: "token", permissions: { organization_self_hosted_runners: "write" }, check: (org) => `/orgs/${org}/actions/runners?per_page=1` },
   // A service that watches runs, pull requests, runners and what GitHub bills. It can read
   // the code, and can't change anything.

@@ -34,11 +34,12 @@ export async function job(token, options, now = Date.now()) {
   return claims;
 }
 
-/** Refuses a job that asks for a repo it doesn't run in. */
-export async function sameRepo({ org, repository, jobs, options }, token) {
-  if (jobs.length && !jobs.includes(repository)) refuse(`No job of ${repository} may ask for this.`);
+/** Refuses a job that asks for another repo than its own, or than Terraform lets it. jobs has the repos for each repo with jobs. */
+export async function mayAsk({ org, repository, jobs, options }, token) {
+  if (jobs && !Object.values(jobs).flat().includes(repository)) refuse(`No job may ask for this in ${repository}.`);
   if (!token) return undefined;
-  const claims = await job(token, options);
-  if (String(claims.repository).toLowerCase() !== `${org}/${repository}`.toLowerCase()) refuse(`A job of ${claims.repository} can't ask for ${repository}.`);
-  return { run: claims.run_id, by: claims.actor };
+  const claims = await job(token, options), [owner, from] = String(claims.repository).split("/");
+  const may = jobs ? Object.hasOwn(jobs, from) && jobs[from] : [from];
+  if (owner.toLowerCase() !== org.toLowerCase() || !may || !may.includes(repository)) refuse(`A job of ${claims.repository} can't ask for ${repository}.`);
+  return { repository: claims.repository, run: claims.run_id, by: claims.actor };
 }

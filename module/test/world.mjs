@@ -2,7 +2,7 @@
 import { createVerify, generateKeyPairSync, createSign } from "node:crypto";
 import { missing } from "../src/github.mjs";
 
-export function world({ permissions = {}, installed = true, suspended = false, states = { new: "Enabled" }, generous = false, repo, hook = { url: "", content_type: "form", insecure_ssl: "0" } } = {}) {
+export function world({ permissions = {}, installed = true, suspended = false, states = { new: "Enabled" }, generous = false, repo, runners = [], hook = { url: "", content_type: "form", insecure_ssl: "0" } } = {}) {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const w = { requests: [], tokens: new Map(), logs: [], signedWith: [], fail: [], deny: 0, waited: 0, hook, deliveries: [] };
   w.kms = {
@@ -41,6 +41,16 @@ export function world({ permissions = {}, installed = true, suspended = false, s
     if (app && method === "GET" && path === "/app") return answer(200, { slug: "acme-jumpstart" });
     if (!app && method === "GET" && path.startsWith("/installation/repositories")) return answer(200, { total_count: 1 });
     if (!app && method === "GET" && path.startsWith("/orgs/acme/actions/runners?")) return w.tokens.get(bearer).permissions.organization_self_hosted_runners ? answer(200, { total_count: 0, runners: [] }) : answer(403, { message: "Resource not accessible by integration" });
+    if (!app && path.startsWith("/orgs/acme/actions/runners/")) {
+      const last = path.split("/").at(-1), found = runners.find((r) => String(r.id) === last), may = w.tokens.get(bearer).permissions.organization_self_hosted_runners;
+      if (!may || (method !== "GET" && may !== "write")) return answer(403, { message: "Resource not accessible by integration" });
+      if (last === "generate-jitconfig") { const { name, labels } = JSON.parse(body); runners.push({ id: 50 + runners.length, name, labels }); return answer(201, { runner: runners.at(-1), encoded_jit_config: "SETUP" }); }
+      if (!found) return answer(404, { message: "Not Found" });
+      if (method === "GET") return answer(200, found);
+      if (found.busy) return answer(422, { message: "Runner is currently running a job and cannot be deleted." });
+      runners.splice(runners.indexOf(found), 1);
+      return answer(204);
+    }
     if (!app && method === "DELETE" && path === "/installation/token") { w.tokens.delete(bearer); return answer(204); }
     if (!app && repo && path.startsWith(`/repos/acme/${repo.name}`) && w.tokens.get(bearer).repositories?.includes(repo.name)) return answer(...repo.answer(method, path.slice(`/repos/acme/${repo.name}`.length), body && JSON.parse(body), w.tokens.get(bearer).permissions));
     return answer(404, { message: `No ${method} ${path} here` });

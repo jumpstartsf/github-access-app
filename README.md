@@ -22,7 +22,8 @@ functions sit in front of it, one per job:
 | --- | --- | --- |
 | `read_settings` | A token that reads the organization's settings and repos | Terraform plans, drift checks |
 | `change_settings` | A token that changes them. The only one with admin | Terraform applies on `main` |
-| `manage_runners` | A token that adds and removes the organization's self-hosted runners | The machines that run them |
+| `add_runner` | No token that changes anything. It adds a runner for one job, with the labels you gave that machine, and removes it | The machines that run your jobs |
+| `manage_runners` | A token that adds and removes any of the organization's self-hosted runners | Programs from before `add_runner`, such as Jumpstart's before v1.57 |
 | `read_activity` | A token that reads workflow runs, pull requests, code, runners and what GitHub bills | A service that watches them |
 | `move_waiting_jobs` | No token. It asks a repo's own workflow to run a waiting run's jobs on GitHub's runners | The same service |
 | `read_security` | A token that reads who is in the organization, its apps, and how its repos are protected. No code | A SIEM |
@@ -84,7 +85,7 @@ The fallback, or for when you don't want a public page:
    Administration, Contents, Environments and Variables. All read and write, and Actions
    read only. `read_activity` adds nothing but Pull requests and the organization's Self-hosted runners, read only,
    and `move_waiting_jobs` needs Deployments, read and write. `open_pull_request` and `merge_pull_request` also need Pull requests and Workflows, read and write, and
-   `tag_release` needs Pull requests, read only. `manage_runners` needs the organization's Self-hosted
+   `tag_release` needs Pull requests, read only. `add_runner` and `manage_runners` need the organization's Self-hosted
    runners, read and write. `read_security` adds nothing, and `request_access` needs Issues, read and write. `set_webhook` needs the webhook on, with any URL and
    the events Member, Membership, Organization, Repository, Repository ruleset, Branch protection rule, Team
    and Deploy key. Without it, turn the webhook off.
@@ -126,8 +127,8 @@ logs. They share a role made for them, `<name>-siem-role`, and take it on to cal
 `set_webhook` take them.
 
 `machines` are computers outside AWS, such as an office PC that runs GitHub Actions jobs, or the server of
-your access page. Only `manage_runners` and `request_access` take them, and each lets its own machines call it and
-nothing else. See [A machine outside AWS](#a-machine-outside-aws).
+your access page. Only `add_runner`, `manage_runners` and `request_access` take them, and each lets its own machines
+call it and nothing else. See [A machine outside AWS](#a-machine-outside-aws).
 
 A job then gets a token with:
 
@@ -170,6 +171,12 @@ behind the default one, this brings it up to date first.
 The repo needs a workflow that starts on `deployment` and calls
 [`runner-fallback.yml`](https://github.com/jumpstartsf/reusable-workflows/blob/main/docs/workflows.md#runner-fallbackyml). `asked` in the answer is
 false when the run is over or has moved already.
+
+| `add_runner` | |
+| --- | --- |
+| `name`, `label` | Adds a runner with that label. The name is the label, a dot, the machine's name, a dash and 8 of `0-9a-f`. `config` in the answer starts [GitHub's runner](https://github.com/actions/runner) for one job: `./run.sh --jitconfig <config>` |
+| `remove` | Or the number of one of its runners. `removed` in the answer is false while it is on a job |
+| nothing | Gives a token that lists the organization's runners, and can't change them |
 
 | `tag_release` | |
 | --- | --- |
@@ -218,17 +225,21 @@ no GitHub key. All it can do is call the one function that lists it.
 2. **List the certificate**, and apply:
 
    ```hcl
-   manage_runners = { machines = { office-pc = "MIIB..." } }
+   add_runner = { machines = { office-pc = "MIIB..." }, labels = { office-pc = ["acme-office"] } }
    ```
 
-3. **Get a token** whenever it needs one, with its line in the module's `machines` output:
+3. **Call the function** from the machine's own program, with its line in the module's `machines` output:
 
-   ```bash
-   python3 machine.py token keys "<the line>"
+   ```python
+   import machine
+   office = machine.Machine("keys", "<the line>")
+   office.call({"name": "acme-office.office-pc-0123abcd", "label": "acme-office"})
    ```
+
+   [What it takes and answers](#by-hand). For a function that gives a token, `python3 machine.py token keys "<the line>"` prints it.
 
 A certificate lasts ten years. Take a machine off the list and it can't sign in again. What it already has
-runs out within 75 minutes: 15 for its sign-in, and an hour for a token. If one is lost or stolen, follow [these
+runs out within 15 minutes, or 75 where the function gives it a token. If one is lost or stolen, follow [these
 steps](docs/looking-after-it.md#cut-off-a-machine).
 
 ## What the ones without a token refuse
@@ -250,6 +261,10 @@ releases to newer ones: a person merges the rest. Every workflow has to be done 
 **`move_waiting_jobs`** can't start any other workflow. It makes a deployment record that is always the same
 but for the run's number, and the workflow checks again that no job is running before it moves the run.
 
+**`add_runner`** knows which machine asks, because each has an alias in AWS that only it may call. It adds a
+runner only with that machine's labels and name, and removes no other machine's. So a stolen key can't
+take jobs meant for GitHub's runners, or for your other machines' labels.
+
 **`request_access`** opens no other kind of issue, and reads no file but a `jumpstart.yaml`. It gives no access: a
 pull request does, once the people your policy names approve it.
 
@@ -257,7 +272,7 @@ pull request does, once the people your policy names approve it.
 secret in it.
 
 **`tag_release`** releases only repos whose jobs you listed, and with a job's `proof`, only the repo that
-job runs in. It never moves a release or tags an older version than the newest. It tags only:
+job runs in. `releases = { deploy = ["api"] }` lets the jobs of `deploy` release `api` too. It never moves a release or tags an older version than the newest. It tags only:
 
 - a commit on the default branch, or
 - a hotfix: the latest release plus one pull request, and nothing else that is waiting. It needs as
