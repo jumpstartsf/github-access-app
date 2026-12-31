@@ -7,7 +7,8 @@ What to do when something leaks, breaks or gets lost.
 | Someone may have the app's key | [Replace the key](#replace-the-key), now |
 | A machine is lost, stolen or retired | [Cut off a machine](#cut-off-a-machine) |
 | You don't know what leaked, and want everything to stop | [Stop everything](#stop-everything) |
-| An alarm went off | [A function fails](#a-function-fails) |
+| `<name>-<function>-errors-alarm` went off | [A function fails](#a-function-fails) |
+| `<name>-changed-by-hand-alarm` went off | [Someone changed it by hand](#someone-changed-it-by-hand) |
 | AWS has a new sign-in helper | [Update the helper](#update-the-helper) |
 
 ## Replace the key
@@ -55,7 +56,8 @@ One merge. After that it can't sign in, and what it already has runs out. With `
 To give the machine access again, make it a new key: delete its folder and run `machine.py new`.
 
 [`rehearse.yml`](https://github.com/jumpstartsf/github-access-app/actions/workflows/rehearse.yml) goes through step 1 on the dev copy every three
-months, and its summary says what a machine could still do afterwards.
+months, and its summary says what a machine could still do afterwards. It also changes the dev copy as a role that isn't in `deployers`, and waits for the
+alarm.
 
 ## Stop everything
 
@@ -71,6 +73,15 @@ The alarm's description names the function. Its log, `/aws/lambda/<name>-<functi
 do about it: most often the app was uninstalled or suspended, its key was deleted on GitHub, or it lost a permission.
 
 A new version can't cause this by itself. It has to get a real token before callers move to it.
+
+## Someone changed it by hand
+
+`/aws/events/<name>-changes` in CloudWatch has each change: who (`userIdentity`), what (`eventName`) and when.
+
+- **You know why,** such as a colleague loading a new key: nothing to do.
+- **You don't:** treat the app's key as leaked. [Suspend the app](#stop-everything), then sign the person or role out of AWS and find
+  out how they got in. Run your Terraform apply, which puts back what they changed, [replace the key](#replace-the-key), and
+  unsuspend.
 
 ## Update the helper
 

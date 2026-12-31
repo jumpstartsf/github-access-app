@@ -169,8 +169,23 @@ variable "keys" {
   }
 }
 
+variable "deployers" {
+  description = <<-EOT
+    Names of the IAM roles that deploy this, such as the one your Terraform applies with. When anyone
+    else changes the functions, the key or their roles, an alarm goes off. Needs a CloudTrail trail
+    in the account. Empty turns it off.
+  EOT
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for r in var.deployers : can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", r))])
+    error_message = "deployers takes names of IAM roles, without their path or ARN."
+  }
+}
+
 variable "alarm_actions" {
-  description = "ARNs told when the hourly check fails, such as an SNS topic."
+  description = "ARNs told when an alarm goes off, such as an SNS topic."
   type        = list(string)
   default     = []
 }

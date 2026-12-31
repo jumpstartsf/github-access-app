@@ -287,6 +287,11 @@ job runs in. `releases = { deploy = ["api"] }` lets the jobs of `deploy` release
   `<name>-<function>-errors-alarm` goes off when someone uninstalls the app, deletes its key
   or takes a permission away. The function's log says what to do. Name an SNS topic in
   `alarm_actions` to be told.
+- **An alarm when someone changes it by hand.** With `deployers = ["<the role your Terraform applies with>"]`,
+  `<name>-changed-by-hand-alarm` goes off within minutes of anyone else changing the functions, the key, their roles or
+  this watch itself. `/aws/events/<name>-changes` in CloudWatch says who and what. It needs a
+  [CloudTrail trail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-create-and-update-a-trail.html)
+  in the account, and costs up to $0.40 a month.
 - **Replacing the key** needs no pause. [The steps](docs/looking-after-it.md#replace-the-key).
 - **To stop everything at once,** suspend the app on GitHub. [How](docs/looking-after-it.md#stop-everything).
 - **A lost key** is no loss: make another in the app's settings.
@@ -295,7 +300,7 @@ job runs in. `releases = { deploy = ["api"] }` lets the jobs of `deploy` release
 
 - **Your AWS account guards your GitHub.** Whoever can change these functions, or administers
   their account, can act as the app. Put it in an account few people can change, such as the
-  management account.
+  management account, and set `deployers` to hear of it when someone does.
 - **A plan can read what `read_settings` can.** Code in a pull request runs in the plan job, so
   it could take that token for its hour. It reads settings and workflow runs, and no code.
 - **Cost:** [$1 a month](https://aws.amazon.com/kms/pricing/) for the key, plus KMS's small charge per
