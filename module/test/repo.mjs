@@ -72,7 +72,7 @@ export function repo(name = "infra") {
     }
     if (at === "/git/commits") return [201, { sha: put({ tree: body.tree, parents: body.parents, by: BOT, at: clock++ }) }];
     if (at === "/git/tags") return [201, { sha: put({ object: body.object, message: body.message }) }];
-    if (at === "/git/refs") { const k = body.ref.slice(5); if (r.refs.has(k)) return no(422, "Reference already exists"); r.refs.set(k, body.sha); return [201, {}]; }
+    if (at === "/git/refs") { const k = body.ref.slice(5); if (k.startsWith("tags/") && r.stale?.includes(body.sha)) return no(403, "Resource not accessible by integration"); if (r.refs.has(k)) return no(422, "Reference already exists"); r.refs.set(k, body.sha); return [201, {}]; }
     if ((m = /^\/git\/refs\/(.+)$/.exec(at)) && method === "PATCH") { r.refs.set(m[1], body.sha); return [200, {}]; }
     if (at === "/pulls") { r.pull(body); return [201, r.pulls.at(-1)]; }
     if ((m = /^\/pulls\/(\d+)$/.exec(at)) && method === "PATCH") return [200, Object.assign(r.pulls[m[1] - 1], body)];

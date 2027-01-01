@@ -51,7 +51,8 @@ export async function work(use, { tag, commit, hotfix, message, move_major }) {
   const newer = releases.find((t) => compare(t.tag, tag) > 0);
   if (newer) refuse(`${newer.tag} is newer than ${tag}.`);
 
-  if (!["identical", "behind"].includes(await status(main, commit))) {
+  const place = await status(main, commit);
+  if (!["identical", "behind"].includes(place)) {
     if (!hotfix) refuse(`${commit} isn't on ${main}, and no hotfix pull request was named.`);
     const pull = await api("GET", `/pulls/${hotfix}`);
     if (pull.head?.sha !== commit || pull.head.repo?.full_name !== `${org}/${repository}` || pull.base?.ref !== main || pull.draft || (pull.state !== "open" && !pull.merged)) refuse(`#${hotfix} isn't a pull request to ${main} with ${commit} as its latest commit.`);
@@ -66,7 +67,11 @@ export async function work(use, { tag, commit, hotfix, message, move_major }) {
   if (!there) {
     // A message makes it a tag that carries it. That one is made first, then named.
     const object = message ? (await api("POST", "/git/tags", { tag, message, object: commit, type: "commit" })).sha : commit;
-    await api("POST", "/git/refs", { ref: `refs/tags/${tag}`, sha: object });
+    // GitHub lets an app tag an older commit only while the workflow files on main are still the same.
+    await api("POST", "/git/refs", { ref: `refs/tags/${tag}`, sha: object }).catch((e) => {
+      if (e.status === 403 && place === "behind") refuse(`GitHub won't let an app tag ${commit.slice(0, 12)}, most likely because ${main} got other workflow files since. Release the latest commit of ${main} in its place.`);
+      throw e;
+    });
   }
   if (move_major) {
     const major = `v${ma}`;
