@@ -275,6 +275,14 @@ test("tags a commit on main and publishes it", async () => {
   spent();
 });
 
+test("says which commit to release when GitHub won't tag an older one", async () => {
+  r.refs.set("heads/main", r.commit({ ".github/workflows/ci.yml": "2" }, { on: [main] }));
+  r.stale = [main];
+  await assert.rejects(tag(), /Release the latest commit of main/);
+  r.refs.set("heads/main", main);
+  await assert.rejects(tag(), /403/); // the latest commit: something else is wrong
+});
+
 test("moves the major tag when asked", async () => {
   await tag({ move_major: true });
   const next = r.commit({ x: "1" }, { on: [main] });
